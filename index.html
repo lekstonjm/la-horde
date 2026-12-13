@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0a0304">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Hack'n slash inversé : vous êtes la horde, abattez le héros.">
+  <title>HORDE</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="hud-top">
+      <div class="hero-box">
+        <span id="hero-lvl">HÉROS NIV 1</span>
+        <div class="bars">
+          <div class="bar hp"><i id="hero-hp"></i></div>
+          <div class="bar xp"><i id="hero-xp"></i></div>
+        </div>
+        <span id="hero-skills"></span>
+      </div>
+      <div class="mid">
+        <span id="kills" title="Morts du héros">☠ 0/5</span>
+        <span id="goal"></span>
+        <span class="sep">|</span>
+        <span title="Fissures : charges pour ouvrir un portail">FISSURES <b id="fissures"></b></span>
+        <span title="Portails actifs">PORTAILS <b id="portal-count"></b></span>
+        <span class="sep">|</span>
+        <span id="clock"></span>
+      </div>
+      <button id="btn-pause" aria-label="Pause">II</button>
+    </header>
+
+    <main id="stage">
+      <canvas id="game"></canvas>
+      <div id="prep" class="hidden">
+        <div id="prep-text"></div>
+        <div class="hint">Touche l'arène pour ouvrir un portail, touche un portail pour le remplir.</div>
+        <button id="btn-release">OUVRIR LES PORTES ▶</button>
+      </div>
+      <div id="toasts"></div>
+    </main>
+
+    <footer id="cards"></footer>
+  </div>
+
+  <section id="screen-title" class="screen">
+    <h1>HORDE</h1>
+    <p class="tag">Pour une fois, c'est vous les monstres.</p>
+    <ul class="rules">
+      <li>Le héros est enfermé dans sa cage au centre de l'arène. Profitez-en.</li>
+      <li><b>Choisissez une bestiole</b> en bas, puis <b>touchez l'arène</b> pour ouvrir un portail chargé de cette bestiole.</li>
+      <li><b>Touchez un portail</b> pour y ajouter d'autres bestioles. Vos jauges se remplissent avec le temps.</li>
+      <li>Ouvrir un portail coûte une <b>fissure</b> ◆. Les portails s'effondrent au bout de 35 s, pleins ou vides.</li>
+      <li>Le héros gagne de l'XP en tuant vos bestioles et surtout en <b>brisant vos portails</b>.</li>
+      <li>Chaque mort du héros vous offre une nouvelle bestiole. Il ressuscite… plus fort.</li>
+      <li><b>Victoire</b> : tuez-le 5 fois. <b>Défaite</b> : il atteint le niveau 12.</li>
+    </ul>
+    <div class="row">
+      <button id="btn-play" class="big">JOUER</button>
+      <button id="btn-install" class="hidden">INSTALLER</button>
+    </div>
+    <p class="keys">Clavier : 1-5 bestioles · Espace ouvre les portes · P pause</p>
+  </section>
+
+  <section id="screen-pause" class="screen hidden">
+    <h2>PAUSE</h2>
+    <div class="row">
+      <button id="btn-resume" class="big">REPRENDRE</button>
+    </div>
+    <div class="row">
+      <button id="btn-mute">SON : OUI</button>
+      <button id="btn-quit">ABANDONNER</button>
+    </div>
+  </section>
+
+  <section id="screen-over" class="screen hidden">
+    <h2 id="over-title"></h2>
+    <p id="over-stats"></p>
+    <div class="row"><button id="btn-again" class="big">REJOUER</button></div>
+  </section>
+
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>

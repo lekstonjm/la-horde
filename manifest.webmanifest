@@ -1,0 +1,17 @@
+{
+  "name": "HORDE — vous êtes les monstres",
+  "short_name": "HORDE",
+  "description": "Hack'n slash inversé : placez des portails, lâchez la horde, abattez le héros.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050203",
+  "theme_color": "#0a0304",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

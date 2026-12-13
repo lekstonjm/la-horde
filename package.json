@@ -1,0 +1,1 @@
+{"type":"module","private":true,"name":"horde","scripts":{"icons":"node tools/make-icons.mjs","start":"npx --yes http-server -p 8080 -c-1 ."}}

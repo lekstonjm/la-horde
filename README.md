@@ -1,4 +1,4 @@
-# HORDE — vous êtes l'invasion
+# LA HORDE — vous êtes l'invasion
 
 Un hack'n slash inversé, jouable en PWA (mobile et bureau, hors ligne).
 La ville est envahie par les démons. Un **slayer** surarmé est envoyé pour nettoyer.

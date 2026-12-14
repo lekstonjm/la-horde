@@ -186,3 +186,37 @@ body.rotated #app {
   .card.locked .nm { display: none; }
   .card.locked .q { width: auto; font-size: 14px; }
 }
+
+/* ---------- Combat final : stick du boss et bouton CHARGE ---------- */
+#boss-cmds { align-items: center; gap: 6px; padding: 0 6px; border: 2px solid var(--hot); }
+#boss-cmds .boss-lbl { color: var(--hot); font-size: 11px; }
+#boss-cmds .bar { width: 70px; height: 6px; margin: 0; }
+#stick {
+  position: absolute; right: 18px; bottom: 18px; width: 120px; height: 120px; border-radius: 50%;
+  background: rgba(200, 22, 30, 0.12); border: 2px solid rgba(255, 74, 61, 0.55);
+  touch-action: none; z-index: 5;
+}
+#stick-knob {
+  position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%;
+  background: rgba(255, 74, 61, 0.55); border: 2px solid var(--bone); pointer-events: none;
+}
+#btn-charge {
+  position: absolute; left: 18px; bottom: 18px; width: 96px; height: 96px; border-radius: 50%;
+  border: 3px solid var(--hot); background: rgba(125, 15, 22, 0.75); color: var(--bone);
+  font-size: 15px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  touch-action: none; z-index: 5; padding: 0;
+}
+#btn-charge small { font-size: 8px; color: var(--dim); margin-top: 4px; }
+#btn-charge.ready { box-shadow: 0 0 14px var(--hot); }
+#btn-charge.cd { opacity: 0.55; }
+#debug-panel {
+  position: absolute; left: 6px; top: 6px; display: flex; gap: 4px; align-items: center; z-index: 6;
+  background: rgba(5, 8, 20, 0.85); border: 1px solid var(--amber); padding: 3px 5px; font-size: 10px; color: var(--amber);
+}
+#debug-panel button { font-size: 9px; padding: 2px 5px; }
+.debug-row button { font-size: 11px; border-color: var(--amber); color: var(--amber); }
+@media (max-height: 460px), (max-width: 900px) {
+  #stick { width: 100px; height: 100px; right: 10px; bottom: 10px; }
+  #stick-knob { width: 40px; height: 40px; margin: -20px 0 0 -20px; }
+  #btn-charge { width: 78px; height: 78px; left: 10px; bottom: 10px; font-size: 13px; }
+}

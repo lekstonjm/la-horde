@@ -264,7 +264,16 @@ export function toWorld(sx, sy) { return { x: G.cam.x + sx / G.cam.z, y: G.cam.y
 export function followCam(dt) {
   const S = G.S;
   if (!G.cam.follow || !S || !S.hero) return;
-  const tx = S.hero.x - vw() / 2, ty = S.hero.y - vh() / 2;
+  // dans l'arène on suit le boss, en gardant un œil sur le slayer
+  const b = S.arena && S.boss;
+  let fx = S.hero.x, fy = S.hero.y;
+  if (b) {
+    // décalé vers le slayer, mais le boss reste toujours bien dans le cadre
+    const ox = Math.max(-vw() * 0.25, Math.min(vw() * 0.25, (S.hero.x - b.x) * 0.3));
+    const oy = Math.max(-vh() * 0.22, Math.min(vh() * 0.22, (S.hero.y - b.y) * 0.3));
+    fx = b.x + ox; fy = b.y + oy;
+  }
+  const tx = fx - vw() / 2, ty = fy - vh() / 2;
   const k = 1 - Math.exp(-5 * dt);
   G.cam.x += (tx - G.cam.x) * k; G.cam.y += (ty - G.cam.y) * k;
   clampCam();

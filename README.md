@@ -29,21 +29,25 @@ Aucune dépendance, aucune étape de build. Chaque push sur `main` republie le j
   dernière porte enfoncée et lève un **dôme de force** (qui repousse la horde) le temps de récupérer,
   puis ressort avec une onde de choc. Chaque épuisement vous débloque un démon et une fissure.
   Votre rôle : le **ralentir** le temps d'accomplir le rituel.
-- **Combat final** : 10 possédés sacrifiés sur le grand pentacle invoquent le boss et ouvrent
-  l'**arène** (quelques murs pour se couvrir). Le slayer y joue des **patterns** :
-  tir en tournant autour du boss, zones marquées en rouge qui explosent, ruée-bélier annoncée par une
-  ligne, salve en spirale. La horde épuise toujours son endurance, mais **le dôme ne protège pas du boss** :
-  il faut le frapper **3 fois sous son dôme**. À chaque coup, il revient pour une nouvelle phase, plus enragé.
+- **Rituel** : les humains convertis marchent seuls jusqu'au grand pentacle et s'y rassemblent.
+  Quand **20 possédés** y attendent, le boss s'éveille. Le slayer les abat s'il passe par là.
+- **Combat final** : l'invocation ouvre l'**arène** (quelques murs pour se couvrir). Le boss est
+  **l'avatar du joueur**, sans aucune autonomie : on le déplace au **stick**, on l'abrite derrière les
+  murs et on esquive les zones rouges. Ses seules armes : les **portails** (la horde épuise le slayer)
+  et la **CHARGE** contre le **dôme** — le dôme repousse la horde mais pas le boss.
+  Le slayer joue des **patterns** : tir en tournant autour du boss, zones rouges qui explosent,
+  ruée-bélier annoncée par une ligne, salve en spirale. **3 charges dans le dôme** et il meurt ;
+  à chaque coup, il revient pour une nouvelle phase, plus enragé.
 - **Victoire** : 3 coups dans le dôme. **Défaite** : il franchit la sortie, ou il abat votre boss dans l'arène.
 
 ### Vos armes
 
 | | |
 |---|---|
-| **Portails** | Mini-pentacles qui vomissent des démons. Choisir un démon en bas, toucher le sol (1 fissure ◆), toucher le portail pour le remplir. Ils s'effondrent au bout de 40 s. Interdit trop près du slayer ou dans son champ de vision. |
-| **Humains** | Patients, soignants et visiteurs neutres. Toucher un humain le convertit en **possédé**. |
-| **Rituel** | Amener 10 possédés sur le grand pentacle invoque le **boss** du niveau et ouvre l'arène du combat final. Vous contrôlez le boss (CHARGE, INVOCATION). |
-| **Essaims** | Toucher un démon sélectionne son essaim. Toucher le sol = embuscade à cet endroit (ils attaquent quand le slayer passe). Toucher le slayer = attaque. Boutons ATTAQUE / ATTENTE / DIVISER / TOUS / CADRE. |
+| **Portails** | Mini-pentacles qui vomissent des démons, qui foncent seuls sur le slayer (pas d'ordres à donner). Choisir un démon en bas, toucher le sol (1 fissure ◆), toucher le portail pour le remplir. Ils s'effondrent au bout de 40 s. Interdit trop près du slayer ou dans son champ de vision. |
+| **Humains** | Patients, soignants et visiteurs neutres. Toucher un humain le convertit en **possédé**, qui part vers le grand pentacle. |
+| **Rituel** | Les possédés rejoignent seuls le grand pentacle ; à 20, le **boss** s'éveille et l'arène s'ouvre. |
+| **Boss** | Dans l'arène : stick (main droite) pour le déplacer, bouton CHARGE (main gauche), visée automatique sur le slayer. |
 | **Conduits** | Les démons passent par les conduits : **les portes blindées ne les arrêtent pas**. |
 
 Démons : Rampant (masse), Traqueur (rapide), Kamikaze (explose, alliés compris),
@@ -54,9 +58,18 @@ rebondissent, roulent en laissant une traînée puis restent incrustés au sol (
 
 ### Contrôles
 
-- **Tactile** : glisser = déplacer la caméra (ou sélection au cadre avec ⬚), toucher la minicarte pour s'y rendre, pincer à deux doigts = zoom ×1/×2/×3, 🔍 change le zoom, ◎ = la caméra suit le slayer (un glissement la libère).
-- **Clavier / souris** : ZQSD/WASD/flèches caméra · glisser = sélection au cadre · clic droit = déplacer ·
-  1-5 portails · F attaque · G attente · X diviser · T tous · C suivre le slayer · molette ou +/- zoom · B/R/E boss · Échap · P pause.
+- **Tactile** : toucher = portail / conversion · glisser (un ou deux doigts) = caméra · pincer = zoom ×1/×2/×3 ·
+  toucher la minicarte pour s'y rendre · ◎ = la caméra suit (le slayer, ou le boss dans l'arène) ·
+  arène : stick à droite, CHARGE à gauche.
+- **Clavier / souris** : 1-5 choisir le démon · clic = portail / conversion · glisser = caméra · molette ou +/- zoom ·
+  C suivre · arène : ZQSD/WASD/flèches = boss, R ou Espace = charge · P pause.
+
+### Mode debug
+
+Sur l'écran titre, **🛠 DEBUG : COMBAT FINAL** lance directement l'arène (toute la horde débloquée,
+réserves pleines). Le bouton à côté règle le niveau du slayer (1 à 9). En jeu, un panneau permet
+d'**épuiser** le slayer tout de suite (pour tester le dôme et la charge), de remplir les réserves
+et de soigner le boss. REJOUER relance l'arène.
 
 ## Niveaux
 

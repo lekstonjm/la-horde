@@ -44,24 +44,24 @@
         <button id="btn-release">LÂCHER LE SLAYER ▶</button>
       </div>
       <div id="toasts"></div>
+      <button id="btn-charge" class="hidden">CHARGE<small>R / ESPACE</small></button>
+      <div id="stick" class="hidden"><i id="stick-knob"></i></div>
+      <div id="debug-panel" class="hidden">
+        <b>DEBUG</b>
+        <button id="dbg-exhaust">ÉPUISER</button>
+        <button id="dbg-stock">STOCK MAX</button>
+        <button id="dbg-heal">BOSS PV MAX</button>
+      </div>
       <div id="hint"></div>
     </main>
 
     <footer id="bar">
       <div id="cmds">
-        <button id="cmd-orders" title="Mode ordres (Échap)">✋<small>ORDRES</small></button>
-        <button id="cmd-attack" title="Attaquer le slayer (F)">⚔<small>ATTAQUE</small></button>
-        <button id="cmd-hold" title="Embuscade sur place (G)">⏸<small>ATTENTE</small></button>
-        <button id="cmd-split" title="Diviser l'essaim (X)">✂<small>DIVISER</small></button>
-        <button id="cmd-all" title="Tous les démons (T)">▣<small>TOUS</small></button>
-        <button id="cmd-box" title="Glisser pour sélectionner au cadre (tactile)">⬚<small>CADRE</small></button>
-        <button id="cmd-center" title="Suivre le slayer (C)">◎<small>SUIVRE</small></button>
+        <button id="cmd-center" title="Suivre le slayer, ou le boss dans l'arène (C)">◎<small>SUIVRE</small></button>
         <button id="cmd-zoom" title="Zoom (molette, pincement, + / -)">🔍<small>ZOOM ×2</small></button>
       </div>
       <div id="boss-cmds" class="hidden">
-        <button id="boss-select" title="Sélectionner le boss (B)">☠<small>BOSS</small><span class="bar boss"><i id="boss-hp"></i></span></button>
-        <button id="boss-charge">CHARGE<small>R</small></button>
-        <button id="boss-invocation">INVOCATION<small>E</small></button>
+        <span class="boss-lbl">☠ BOSS</span><span class="bar boss"><i id="boss-hp"></i></span>
       </div>
       <div id="cards"></div>
     </footer>
@@ -71,6 +71,10 @@
     <h1>LA HORDE</h1>
     <p class="tag">La ville est envahie. Un slayer est envoyé pour nettoyer.<br><b>Vous êtes l'invasion.</b></p>
     <div id="level-list"></div>
+    <div class="row debug-row">
+      <button id="btn-debug-arena" title="Mode debug : saute directement au combat final">🛠 DEBUG : COMBAT FINAL</button>
+      <button id="btn-debug-level" title="Niveau du slayer pour le debug">SLAYER NIV 5</button>
+    </div>
     <div class="row">
       <button id="btn-help">COMMENT JOUER</button>
       <button id="btn-install" class="hidden">INSTALLER</button>
@@ -82,15 +86,14 @@
     <ul class="rules">
       <li>Le <b>slayer</b> traverse le niveau de l'entrée jusqu'à la sortie en enfonçant les portes blindées. Il gagne des niveaux et de nouvelles armes.</li>
       <li>Pour sortir, il doit <b>briser le grand pentacle</b> gravé dans le niveau. Ta horde ne peut pas le tuer : elle <b>vide son endurance</b>. Épuisé, il court s'abriter à la dernière porte enfoncée et se protège sous un <b>dôme de force</b> le temps de récupérer.</li>
-      <li><b>Portails</b> : choisis un démon en bas, touche le sol pour ouvrir un mini-pentacle (1 fissure ◆), touche-le pour le remplir. Il s'effondre au bout de 40 s.</li>
-      <li><b>Humains</b> : touche-les pour les convertir en possédés. Amène 10 possédés sur le grand pentacle pour invoquer le boss, que tu contrôles ensuite.</li>
-      <li><b>Combat final</b> : l'invocation ouvre l'<b>arène</b>. Le slayer y enchaîne des patterns (zones marquées en rouge, ruées, salves en spirale) : écarte le boss des zones rouges. Épuise-le avec la horde, puis <b>frappe-le avec le boss sous son dôme</b> (la CHARGE est idéale) : le dôme ne protège pas du boss. 3 coups et il meurt ; à chaque coup il revient plus enragé.</li>
-      <li><b>Essaims</b> : touche un démon pour sélectionner son essaim. Touche le sol pour le poster en embuscade, le slayer pour attaquer. ATTENTE, ATTAQUE, DIVISER en bas.</li>
-      <li>Les démons passent par les conduits : <b>les portes ne les arrêtent pas</b>. Profite-en pour prendre de l'avance.</li>
-      <li><b>Caméra</b> : glisse le doigt sur la carte, pince pour zoomer (🔍), touche la minicarte, ou ◎ pour suivre le slayer.</li>
+      <li><b>Portails</b> : choisis un démon en bas, puis touche le sol pour ouvrir un mini-pentacle (1 fissure ◆). Touche un portail pour le remplir. La horde fonce seule sur le slayer.</li>
+      <li><b>Humains</b> : touche-les pour les convertir. Les possédés marchent seuls jusqu'au <b>grand pentacle</b> et s'y rassemblent : à <b>20</b>, le boss s'éveille. Le slayer les abat s'il les croise !</li>
+      <li><b>Combat final</b> : l'invocation ouvre l'<b>arène</b>. Le boss est <b>ton avatar</b> : déplace-le au <b>stick</b> (à droite), abrite-le derrière les murs, esquive les zones rouges. Tes seules armes : les <b>portails</b> pour épuiser le slayer, et la <b>CHARGE</b> contre son <b>dôme</b>. 3 charges dans le dôme et il meurt ; à chaque coup il revient plus enragé.</li>
+      <li>Les démons passent par les conduits : <b>les portes ne les arrêtent pas</b>.</li>
+      <li><b>Caméra</b> : glisse un ou deux doigts sur la carte, pince pour zoomer (🔍), touche la minicarte, ou ◎ pour suivre.</li>
       <li><b>Victoire</b> : 3 coups du boss dans le dôme. <b>Défaite</b> : le slayer franchit la sortie, ou abat ton boss dans l'arène.</li>
     </ul>
-    <p class="keys">Clavier : ZQSD/flèches caméra · 1-5 portails · F attaque · G attente · X diviser · T tous · C suivre · molette ou +/- zoom · B/R/E boss · clic droit déplacer · glisser = cadre</p>
+    <p class="keys">Clavier : 1-5 choisir le démon · clic = portail / conversion · glisser = caméra · molette ou +/- zoom · C suivre · arène : ZQSD/flèches boss, R ou Espace charge</p>
     <div class="row"><button id="btn-help-close" class="big">COMPRIS</button></div>
   </section>
 

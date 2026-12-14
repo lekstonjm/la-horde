@@ -47,12 +47,13 @@ export function startLevel(index) {
   };
   G.S = S;
   for (const k of DEMONS) S.stock[k] = TYPES[k].start;
+  S.ritualSwarm = newSwarm('hold', S.pentacle.x, S.pentacle.y).id;
   for (const h of L.humans) {
     S.humans.push({ id: nextId++, x: h.x, y: h.y, r: 3, kind: h.kind, homeX: h.x, homeY: h.y, tx: h.x, ty: h.y, wanderT: Math.random() * 3, state: 'idle', convT: 0, face: 1, anim: Math.random() * 2, fleeT: 0 });
   }
   for (const m of L.medkits) S.pickups.push({ x: m.x, y: m.y, kind: 'medkit', heal: 50 });
-  G.ui.mode = 'orders';
   G.ui.portalType = 'rampant';
+  G.ui.stick.x = G.ui.stick.y = 0;
   G.cam.x = S.hero.x - 120; G.cam.y = S.hero.y - 108;
   updateHeroField();
   hooks.onLevelLoaded();
@@ -248,9 +249,13 @@ export function bossSkill(k) {
   if (!b || b.dead) return;
   if ((b.cds[k] || 0) > 0) { sfx('deny'); return; }
   if (k === 'charge') {
-    if (h.dead || dist(b, h) > 140) { hooks.toast('Le slayer est trop loin pour charger', 'warn'); sfx('deny'); return; }
-    const a = Math.atan2(h.y - b.y, h.x - b.x);
-    b.dash = { vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, t: 0.55, hit: false };
+    // visée automatique sur le slayer s'il est à portée et en vue, sinon dans le sens du stick
+    const st = G.ui.stick, sl = Math.hypot(st.x, st.y);
+    let a;
+    if (!h.dead && dist(b, h) < 150 && lineOfSight(b.x, b.y, h.x, h.y, solidMob)) a = Math.atan2(h.y - b.y, h.x - b.x);
+    else if (sl > 0.2) a = Math.atan2(st.y, st.x);
+    else a = b.face > 0 ? 0 : Math.PI;
+    b.dash = { vx: Math.cos(a) * 220, vy: Math.sin(a) * 220, t: 0.55, hit: false };
     sfx('roar'); shake(3);
   } else if (k === 'invocation') {
     const sw = newSwarm('attack');
@@ -275,7 +280,7 @@ export function summonBoss() {
   G.L = A;
   const h = S.hero;
   // la horde suit le boss (les plus proches du pentacle d'abord)
-  const carried = S.mobs.filter((m) => !m.dead).sort((a, b) => dist(a, P) - dist(b, P)).slice(0, ARENA.maxCarried);
+  const carried = S.mobs.filter((m) => !m.dead && m.type !== 'possede').sort((a, b) => dist(a, P) - dist(b, P)).slice(0, ARENA.maxCarried);
   Object.assign(S, {
     arena: true, phase: 'action', exitOpen: false, touches: 0, arenaPhase: 1,
     portals: [], humans: [], pickups: [], bullets: [], parts: [], fx: [], texts: [], drops: [], gibs: [], warns: [],
@@ -294,14 +299,14 @@ export function summonBoss() {
     m.swarm = sw.id; m.engaged = false; m.kx = m.ky = 0;
     S.mobs.push(m);
   }
-  const b = spawnMob('boss', A.bossStart.x, A.bossStart.y, newSwarm('hold', A.bossStart.x, A.bossStart.y).id);
+  const b = spawnMob('boss', A.bossStart.x, A.bossStart.y, 0);
   b.hp = b.maxHp = ARENA.bossHp;
   b.speed = ARENA.bossSpeed;
   b.cds = { charge: 2, invocation: 4 };
   b.dash = null;
   S.boss = b;
   S.stats.sent--;
-  S.selected = new Set([b]);
+  G.ui.stick.x = G.ui.stick.y = 0;
   sfx('ritual'); setTimeout(() => sfx('roar'), 600);
   shake(10);
   for (let i = 0; i < 80; i++) part(b.x, b.y, i % 3 ? '#ff4a3d' : '#eadbc8', 120, 1);
@@ -309,7 +314,7 @@ export function summonBoss() {
   updateHeroField();
   hooks.onLevelLoaded();
   hooks.toast(`${A.boss.name} S'ÉVEILLE ! COMBAT FINAL dans ${A.name}.`, 'good');
-  hooks.toast('Épuise le slayer, puis frappe-le 3 fois dans son dôme avec le boss.', 'good');
+  hooks.toast('Ouvre des portails pour l\'épuiser, puis CHARGE-le 3 fois sous son dôme.', 'good');
   hooks.onCardsChange();
 }
 
@@ -389,6 +394,7 @@ function explode(x, y, boom, fromHero) {
   for (const m of S.mobs) {
     if (m.dead) continue;
     const d = dist(m, { x, y });
+    if (m.type === 'boss' && (!fromHero || !lineOfSight(x, y, m.x, m.y))) continue;
     if (d < R + m.r) damageMob(m, fromHero ? boom.dmg : boom.dmg * 0.6, (m.x - x) / (d || 1) * 120, (m.y - y) / (d || 1) * 120, fromHero);
   }
   for (const hu of S.humans) if (!hu.dead && dist(hu, { x, y }) < R + 3) killHuman(hu, Math.atan2(hu.y - y, hu.x - x));
@@ -554,7 +560,7 @@ function touchSlayer() {
 
 function gainXp(n) {
   const S = G.S, h = S.hero;
-  if (S.over) return;
+  if (S.over || S.arena) return; // dans l'arène, il ne progresse plus : ce sont ses phases qui montent
   h.xp += n;
   while (h.xp >= xpNeed(h.level)) {
     h.xp -= xpNeed(h.level);
@@ -616,7 +622,7 @@ function updateHero(dt) {
   }
   if (h.state === 'dome') {
     h.moving = false;
-    h.hp = Math.min(h.maxHp, h.hp + h.maxHp / DOME.recover * dt);
+    h.hp = Math.min(h.maxHp, h.hp + h.maxHp / (S.arena ? DOME.recoverArena : DOME.recover) * dt);
     if (h.hp >= h.maxHp) dropDome();
     return;
   }
@@ -966,24 +972,27 @@ export function update(dt) {
     if (p.life <= 0) destroyPortal(p, false);
   }
 
-  // pentacle et rituel : les possédés qui l'atteignent sont sacrifiés
+  // pentacle et rituel : les possédés se rassemblent sur le grand pentacle
   const P = S.pentacle;
   P.anim += dt; P.flash -= dt;
-  if (!P.destroyed) {
+  if (!P.destroyed && !P.summoned) {
+    let n = 0, total = 0;
     for (const m of S.mobs) {
-      if (m.dead || m.type !== 'possede' || m.engaged) continue;
-      if (dist(m, P) < P.r) {
-        m.dead = true; S.selected.delete(m);
-        P.souls++;
-        sfx('soul');
-        for (let i = 0; i < 14; i++) part(m.x, m.y - 3, i % 2 ? '#ff4a3d' : '#eadbc8', 50, 0.7);
+      if (m.dead || m.type !== 'possede') continue;
+      total++;
+      if (dist(m, P) < P.r + 8) n++;
+    }
+    if (n > P.souls) { sfx('soul'); if (n % 5 === 0 && n < RITUAL.souls) hooks.toast(`Rituel : ${n}/${RITUAL.souls} possédés sur le pentacle`, 'good'); }
+    P.souls = n; P.enRoute = total - n;
+    if (n >= RITUAL.souls) {
+      // les âmes sont consumées : le boss s'éveille
+      for (const m of S.mobs) {
+        if (m.dead || m.type !== 'possede' || dist(m, P) >= P.r + 8) continue;
+        m.dead = true;
         S.fx.push({ kind: 'soul', x: m.x, y: m.y - 4, tx: P.x, ty: P.y, life: 0.6, t: 0.6 });
-        if (P.summoned && S.boss) {
-          S.boss.hp = Math.min(S.boss.maxHp, S.boss.hp + RITUAL.healPerSoul);
-          S.texts.push({ x: S.boss.x, y: S.boss.y - 22, s: '+' + RITUAL.healPerSoul, life: 1, c: '#ff4a3d' });
-        } else hooks.toast(`Âme sacrifiée : ${P.souls}/${RITUAL.souls}`, 'good');
-        if (!P.summoned && P.souls >= RITUAL.souls) summonBoss();
       }
+      summonBoss();
+      return;
     }
   }
 
@@ -1012,7 +1021,7 @@ export function update(dt) {
   // ménage des essaims vides
   if (Math.floor(S.t * 2) !== Math.floor((S.t - dt) * 2)) {
     const alive = new Set(S.mobs.map((m) => m.swarm));
-    for (const [id, sw] of S.swarms) if (!alive.has(id) && !sw.portal) S.swarms.delete(id);
+    for (const [id, sw] of S.swarms) if (!alive.has(id) && !sw.portal && id !== S.ritualSwarm) S.swarms.delete(id);
   }
 }
 
@@ -1023,6 +1032,22 @@ function startAction() {
   hooks.toast('LE SLAYER EST ENTRÉ DANS LE HALL !', 'bad');
   S.pathT = 0;
 }
+// ---------- Mode debug ----------
+// Lance directement le combat final, avec toute la horde débloquée.
+export function debugArena(index = 0, level = 5) {
+  startLevel(index);
+  const S = G.S, h = S.hero;
+  h.level = level;
+  h.maxHp = h.hp = HERO.hp + (level - 1) * HERO.hpPerLevel;
+  S.unlocked = DEMONS.length;
+  for (const k of DEMONS) S.stock[k] = TYPES[k].cap;
+  S.phase = 'action';
+  summonBoss();
+}
+export function debugExhaust() { const h = G.S?.hero; if (h && !h.dead && h.state === 'fight') { h.hp = 0; exhaust(); } }
+export function debugStock() { const S = G.S; if (!S) return; S.unlocked = DEMONS.length; for (const k of DEMONS) S.stock[k] = TYPES[k].cap; S.fissures = FISSURE_MAX; hooks.onCardsChange(); }
+export function debugBossHeal() { const b = G.S?.boss; if (b) b.hp = b.maxHp; }
+
 export function skipArrival() { if (G.S && G.S.phase === 'arrival') startAction(); }
 
 export function updateHeroField() {
@@ -1041,14 +1066,8 @@ function updateHumans(dt) {
       if (hu.convT <= 0) {
         hu.dead = true;
         S.stats.converted++;
-        // rejoint un essaim de possédés en attente tout proche, sinon en crée un
-        let sw = null;
-        for (const s of S.swarms.values()) {
-          if (s.order !== 'hold' || s.portal) continue;
-          if (Math.hypot(s.tx - hu.x, s.ty - hu.y) < 60 && S.mobs.some((m) => !m.dead && m.swarm === s.id && m.type === 'possede')) { sw = s; break; }
-        }
-        if (!sw) sw = newSwarm('hold', hu.x, hu.y);
-        spawnMob('possede', hu.x, hu.y, sw.id);
+        // il marche seul jusqu'au grand pentacle
+        spawnMob('possede', hu.x, hu.y, S.ritualSwarm);
         S.stats.sent--;
         hooks.stampBlood(hu.x, hu.y, 6, true);
         sfx('kill');
@@ -1114,7 +1133,8 @@ function updateMobs(dt) {
 
     // ordres : attaque, ou attente en embuscade
     let chase = false;
-    if (heroAlive) {
+    if (m.type === 'possede') m.engaged = false;
+    else if (heroAlive) {
       if (!sw || sw.order === 'attack') chase = true;
       else {
         if (m.engaged && d > DISENGAGE) m.engaged = false;
@@ -1125,18 +1145,29 @@ function updateMobs(dt) {
       }
     } else m.engaged = false;
 
-    // la charge du boss
-    if (m.type === 'boss' && m.dash) {
-      m.dash.t -= dt;
-      move(m, m.dash.vx * dt, m.dash.vy * dt, solidMob);
-      part(m.x, m.y, '#ff4a3d', 20, 0.3);
-      if (!m.dash.hit && heroAlive && d < m.r + h.r + 4) {
-        m.dash.hit = true;
-        damageHero(35, true);
-        if (h.state !== 'dome') move(h, m.dash.vx * 0.15, m.dash.vy * 0.15, solidHero);
-        shake(6);
+    // le boss : l'avatar du joueur, sans aucune autonomie
+    if (m.type === 'boss') {
+      if (m.dash) {
+        m.dash.t -= dt;
+        move(m, m.dash.vx * dt, m.dash.vy * dt, solidMob);
+        part(m.x, m.y, '#ff4a3d', 20, 0.3);
+        if (!m.dash.hit && heroAlive && d < m.r + h.r + 4 + (h.state === 'dome' ? DOME.r - h.r : 0)) {
+          m.dash.hit = true;
+          if (h.state === 'dome') { if (h.invuln <= 0) touchSlayer(); }
+          else { move(h, m.dash.vx * 0.12, m.dash.vy * 0.12, solidHero); h.flash = 0.1; }
+          m.dash.t = Math.min(m.dash.t, 0.05);
+          shake(6); sfx('boom');
+        }
+        if (m.dash.t <= 0) m.dash = null;
+      } else {
+        const st = G.ui.stick, sl = Math.hypot(st.x, st.y);
+        let vx = 0, vy = 0;
+        if (sl > 0.15) { const k = Math.min(1, sl) / sl; vx = st.x * k * m.speed; vy = st.y * k * m.speed; }
+        if (Math.abs(vx) > 0.5) m.face = vx > 0 ? 1 : -1;
+        if (vx || vy) m.anim += dt * (2 + m.speed / 8);
+        m.kx *= Math.exp(-8 * dt); m.ky *= Math.exp(-8 * dt);
+        move(m, (vx + m.kx) * dt, (vy + m.ky) * dt, solidMob);
       }
-      if (m.dash.t <= 0) m.dash = null;
       buckets[bucketIndex(m.x, m.y)].push(m);
       continue;
     }

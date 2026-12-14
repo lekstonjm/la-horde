@@ -13,7 +13,9 @@ export const FISSURE_REGEN = 12;   // secondes pour regagner une charge
 export const MAX_PORTALS = 4;
 export const PORTAL = { hp: 180, life: 40, r: 7, spawnEvery: 0.35, xp: 15, minHeroDist: 70, minGap: 20 };
 
-export const RITUAL = { souls: 10, r: 26, hp: 500, healPerSoul: 150 };
+// Rituel : les humains convertis marchent seuls jusqu'au grand pentacle et s'y
+// rassemblent. Quand 20 possédés y attendent, le boss s'éveille.
+export const RITUAL = { souls: 20, r: 26, hp: 500 };
 export const CONVERT_TIME = 1.2;   // durée de la transformation d'un humain
 
 export const AGGRO = 75;           // un essaim en attente attaque le slayer à cette distance
@@ -33,7 +35,7 @@ export const TYPES = {
 };
 
 export const BOSS_SKILLS = {
-  charge:     { name: 'CHARGE', cd: 8, key: 'r' },
+  charge:     { name: 'CHARGE', cd: 4, key: 'r' },
   invocation: { name: 'INVOCATION', cd: 18, key: 'e' },
 };
 
@@ -47,6 +49,7 @@ export const HERO = { hp: 200, speed: 30, regen: 1, hpPerLevel: 20 };
 export const DOME = {
   r: 16,             // rayon du dôme (repousse la horde)
   recover: 6,        // secondes pour remonter toute l'endurance
+  recoverArena: 9,   // ... dans l'arène : le temps pour le boss de venir charger
   retreat: 5,        // durée max de la fuite (exploration)
   retreatArena: 2.2, // durée max de la fuite (arène)
   blast: 80,         // onde de choc quand il ressort
@@ -57,9 +60,9 @@ export const ARENA = {
   touches: 3,
   bossHp: 3200,
   healOnTouch: 500,  // le sang du slayer nourrit le boss
-  bossArmor: 0.4,
-  regen: 2,          // récupération lente du slayer pendant le combat
-  bossSpeed: 21,     // le boss est plus vif dans l'arène    // part des dégâts que le boss encaisse dans l'arène
+  bossArmor: 0.35,
+  regen: 0,          // aucune récupération hors du dôme pendant le combat
+  bossSpeed: 34,     // le boss est plus vif dans l'arène    // part des dégâts que le boss encaisse dans l'arène
   maxCarried: 40,    // démons de la horde qui suivent le boss dans l'arène
   // patterns du slayer, par phase (1, 2, 3)
   patterns: [

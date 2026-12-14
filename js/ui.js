@@ -1,12 +1,12 @@
 // =====================================================================
-//  Interface : HUD, cartes de démons, commandes d'essaim, entrées.
+//  Interface : HUD, cartes de démons, stick du boss, entrées.
 // =====================================================================
-import { VW, VH, T, DEMONS, TYPES, FISSURE_MAX, MAX_PORTALS, RITUAL, WEAPONS, xpNeed, BOSS_SKILLS, ARENA } from './config.js';
+import { VW, VH, T, DEMONS, TYPES, FISSURE_MAX, MAX_PORTALS, RITUAL, WEAPONS, xpNeed, ARENA } from './config.js';
 import { G } from './state.js';
 import { LEVELS } from './levels.js';
 import {
-  startLevel, placePortal, loadPortal, portalAt, humanAt, mobAt, convertHuman, selectSwarmOf, selectInRect,
-  selectAll, deselect, orderMove, orderAttack, orderHold, splitSelection, bossSkill, skipArrival, canPlacePortal,
+  startLevel, placePortal, loadPortal, portalAt, humanAt, convertHuman, bossSkill, skipArrival, canPlacePortal,
+  debugArena, debugExhaust, debugStock, debugBossHeal,
 } from './game.js';
 import { canvas, SPR, mkCanvas, centerOn, clampCam, miniRect, renderLevel, setZoom, toWorld as camToWorld } from './render.js';
 import { initAudio, toggleMute } from './audio.js';
@@ -34,7 +34,7 @@ export function buildCards() {
       const tp = TYPES[k];
       b.innerHTML = `<img src="${iconURL(k)}" alt=""><span class="nm">${tp.name}</span><span class="cnt"></span><span class="gauge"><i></i></span><span class="key">${i + 1}</span>`;
       b.title = `${tp.name} — ${tp.desc} (par paquets de ${tp.batch})`;
-      b.addEventListener('click', () => { initAudio(); togglePortalMode(k); });
+      b.addEventListener('click', () => { initAudio(); selectType(k); });
     } else {
       b.classList.add('locked');
       b.innerHTML = '<span class="q">?</span><span class="nm">verrouillé</span>';
@@ -46,11 +46,10 @@ export function buildCards() {
   refreshHUD();
 }
 
-function togglePortalMode(k) {
+function selectType(k) {
   const S = G.S;
   if (!S || DEMONS.indexOf(k) >= S.unlocked) return;
-  if (G.ui.mode === 'portal' && G.ui.portalType === k) G.ui.mode = 'orders';
-  else { G.ui.mode = 'portal'; G.ui.portalType = k; }
+  G.ui.portalType = k;
   refreshHUD();
 }
 
@@ -72,7 +71,7 @@ export function refreshHUD() {
     $('lives').textContent = S.exhausts + '×';
   }
   const P = S.pentacle;
-  $('ritual').textContent = P.destroyed ? 'BRISÉ' : S.arena ? `PHASE ${S.arenaPhase}` : `${P.souls}/${RITUAL.souls}`;
+  $('ritual').textContent = P.destroyed ? 'BRISÉ' : S.arena ? `PHASE ${S.arenaPhase}` : `${P.souls}/${RITUAL.souls}${P.enRoute ? ` (+${P.enRoute})` : ''}`;
   let f = '';
   for (let i = 0; i < FISSURE_MAX; i++) f += i < S.fissures ? '◆' : '◇';
   $('fissures').textContent = f;
@@ -80,41 +79,37 @@ export function refreshHUD() {
   $('clock').textContent = S.unlocked < DEMONS.length ? `démon suivant ${Math.max(0, Math.ceil(S.unlockT))}s` : 'horde complète';
   for (const b of $('cards').children) {
     const k = b.dataset.type;
-    b.classList.toggle('sel', G.ui.mode === 'portal' && k === G.ui.portalType);
+    b.classList.toggle('sel', k === G.ui.portalType);
     if (b.classList.contains('locked')) continue;
     const tp = TYPES[k];
     b.querySelector('.cnt').textContent = `${Math.floor(S.stock[k])}/${tp.cap}`;
     b.querySelector('.gauge i').style.width = `${(S.stock[k] / tp.cap) * 100}%`;
     b.classList.toggle('empty', S.stock[k] < 1);
   }
-  const nSel = [...S.selected].filter((m) => !m.dead).length;
-  for (const id of ['cmd-attack', 'cmd-hold', 'cmd-split']) $(id).disabled = !nSel;
-  $('cmd-box').classList.toggle('on', G.ui.box);
-  $('cmd-orders').classList.toggle('on', G.ui.mode === 'orders');
-  if (S.boss) {
-    for (const k of Object.keys(BOSS_SKILLS)) {
-      const cd = Math.max(0, S.boss.cds[k] || 0);
-      const btn = $('boss-' + k);
-      btn.disabled = cd > 0;
-      btn.querySelector('small').textContent = cd > 0 ? `${Math.ceil(cd)}s` : BOSS_SKILLS[k].key.toUpperCase();
-    }
+  const arena = !!(S.arena && S.boss);
+  $('boss-cmds').classList.toggle('hidden', !arena);
+  $('stick').classList.toggle('hidden', !arena);
+  $('btn-charge').classList.toggle('hidden', !arena);
+  $('debug-panel').classList.toggle('hidden', !G.debug);
+  if (arena) {
+    const cd = Math.max(0, S.boss.cds.charge || 0);
+    $('btn-charge').classList.toggle('cd', cd > 0);
+    $('btn-charge').classList.toggle('ready', cd <= 0 && S.hero.state === 'dome');
+    $('btn-charge').querySelector('small').textContent = cd > 0 ? `${cd.toFixed(1)}s` : 'R / ESPACE';
     $('boss-hp').style.width = `${(S.boss.hp / S.boss.maxHp) * 100}%`;
   }
   // bandeau d'arrivée
   $('banner').classList.toggle('hidden', S.phase !== 'arrival');
   if (S.phase === 'arrival') $('banner-text').textContent = `LE SLAYER ARRIVE DANS ${Math.ceil(S.arrivalT)}s`;
-  $('hint').textContent = hintText(nSel);
+  $('hint').textContent = hintText();
 }
 
-function hintText(nSel) {
+function hintText() {
   const S = G.S;
-  if (G.ui.mode === 'portal') return `PORTAIL : touche le sol pour ouvrir un portail de ${TYPES[G.ui.portalType].name.toLowerCase()}s (1 fissure), touche un portail pour le remplir. Retouche la carte pour revenir aux ordres.`;
   if (S.arena && S.hero.state === 'dome') return `LE SLAYER EST SOUS SON DÔME : frappe-le avec le boss (CHARGE !) avant qu'il ne récupère. Coup ${S.touches + 1}/${ARENA.touches}.`;
   if (S.arena && S.hero.state === 'retreat') return 'Le slayer est épuisé et court s\'abriter : suis-le avec le boss !';
-  if (S.arena && S.boss && S.selected.has(S.boss)) return 'COMBAT FINAL : esquive les zones rouges, épuise le slayer avec la horde, puis frappe-le 3 fois dans son dôme.';
-  if (S.boss && S.selected.has(S.boss)) return 'BOSS : touche le sol pour le déplacer, le slayer pour l\'attaquer. CHARGE et INVOCATION en bas.';
-  if (nSel) return `${nSel} démon${nSel > 1 ? 's' : ''} sélectionné${nSel > 1 ? 's' : ''} : touche le sol pour les poster en embuscade, le slayer pour attaquer, le grand pentacle pour sacrifier les possédés.`;
-  return 'Touche un humain pour le convertir · touche un démon pour sélectionner son essaim · choisis un démon en bas pour ouvrir des portails.';
+  if (S.arena) return 'COMBAT FINAL : stick = déplacer le boss (abrite-toi derrière les murs, esquive les zones rouges) · portails pour épuiser le slayer · CHARGE dans son dôme.';
+  return `Touche le sol : portail de ${TYPES[G.ui.portalType].name.toLowerCase()}s · touche un portail pour le remplir · touche un humain pour le convertir (il rejoint le grand pentacle).`;
 }
 
 let toastBox = null;
@@ -160,7 +155,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (touches.size === 2) { // deux doigts : pincement / déplacement, on annule le geste en cours
     const [a, b] = [...touches.values()];
     pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-    ptr.down = false; G.ui.boxRect = null;
+    ptr.down = false;
     return;
   }
   if (touches.size > 2) return;
@@ -183,22 +178,14 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (e.pointerType === 'mouse') {
     G.ui.hover = toWorld(v);
-    G.ui.placeOk = G.ui.mode === 'portal' && !canPlacePortal(G.ui.hover.x, G.ui.hover.y);
+    G.ui.placeOk = !canPlacePortal(G.ui.hover.x, G.ui.hover.y);
   }
   if (!ptr.down || e.pointerId !== ptr.id) return;
   if (ptr.mini) { miniJump(v); return; }
-  if (!ptr.drag && Math.hypot(v.x - ptr.sx, v.y - ptr.sy) > 5) {
-    const wantsPan = ptr.type === 'mouse' ? ptr.button !== 0 : !G.ui.box;
-    if (wantsPan) ptr.drag = 'pan';
-    else if (G.ui.mode === 'orders') ptr.drag = 'box';
-    else ptr.drag = 'pan';
-  }
+  if (!ptr.drag && Math.hypot(v.x - ptr.sx, v.y - ptr.sy) > 5) ptr.drag = 'pan';
   if (ptr.drag === 'pan') {
     stopFollow();
     G.cam.x -= (v.x - ptr.lx) / G.cam.z; G.cam.y -= (v.y - ptr.ly) / G.cam.z; clampCam();
-  } else if (ptr.drag === 'box') {
-    const a = toWorld({ x: ptr.sx, y: ptr.sy }), b = toWorld(v);
-    G.ui.boxRect = { x0: a.x, y0: a.y, x1: b.x, y1: b.y };
   }
   ptr.lx = v.x; ptr.ly = v.y;
 });
@@ -209,17 +196,11 @@ const endPointer = (e) => {
   if (!ptr.down || e.pointerId !== ptr.id) return;
   ptr.down = false;
   if (!G.S || ptr.mini) return;
-  if (ptr.drag === 'box' && G.ui.boxRect) {
-    const r = G.ui.boxRect;
-    selectInRect(r.x0, r.y0, r.x1, r.y1, e.shiftKey);
-    G.ui.boxRect = null;
-  } else if (!ptr.drag) {
-    tap(toWorld(toView(e)), e);
-  }
+  if (!ptr.drag && !(ptr.type === 'mouse' && ptr.button !== 0)) tap(toWorld(toView(e)));
   refreshHUD();
 };
 canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); pinch = null; ptr.down = false; G.ui.boxRect = null; });
+canvas.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); pinch = null; ptr.down = false; });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (!G.S) return;
@@ -227,26 +208,43 @@ canvas.addEventListener('wheel', (e) => {
   zoomStep(e.deltaY < 0 ? 1 : -1, v.x, v.y);
 }, { passive: false });
 
-function tap(w, e) {
-  const S = G.S;
-  if (ptr.type === 'mouse' && ptr.button === 2) { // clic droit : déplacer la sélection
-    if (S.selected.size) orderMove(w.x, w.y);
-    return;
-  }
-  if (G.ui.mode === 'portal') {
-    const p = portalAt(w.x, w.y);
-    if (p) loadPortal(p, G.ui.portalType);
-    else { const np = placePortal(w.x, w.y); if (np) loadPortal(np, G.ui.portalType); }
-    return;
-  }
-  const H = S.hero;
-  if (S.selected.size && !H.dead && Math.hypot(H.x - w.x, H.y - 5 - w.y) < 10) { orderAttack(); return; }
+// Un toucher : convertir un humain, remplir un portail, ou en ouvrir un.
+function tap(w) {
   const hu = humanAt(w.x, w.y);
   if (hu) { convertHuman(hu); return; }
-  const m = mobAt(w.x, w.y);
-  if (m) { selectSwarmOf(m, e.shiftKey); return; }
-  if (S.selected.size) orderMove(w.x, w.y);
+  const p = portalAt(w.x, w.y);
+  if (p) { loadPortal(p, G.ui.portalType); return; }
+  const np = placePortal(w.x, w.y);
+  if (np) loadPortal(np, G.ui.portalType);
 }
+
+// ---------- Stick du boss (main droite) ----------
+const stickEl = $('stick'), knob = $('stick-knob');
+let stickId = null;
+function stickUpdate(e) {
+  const r = stickEl.getBoundingClientRect();
+  let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  if (rotated) [dx, dy] = [dy, -dx]; // le jeu est pivoté de 90°
+  const R = r.width / 2;
+  let x = dx / R, y = dy / R;
+  const l = Math.hypot(x, y);
+  if (l > 1) { x /= l; y /= l; }
+  G.ui.stick.x = x; G.ui.stick.y = y;
+  const kr = stickEl.offsetWidth / 2;
+  knob.style.transform = `translate(${x * kr * 0.6}px, ${y * kr * 0.6}px)`;
+  if (l > 0.2 && !G.cam.follow) { G.cam.follow = true; refreshCamButtons(); }
+}
+function stickRelease() {
+  stickId = null; G.ui.stick.x = G.ui.stick.y = 0; knob.style.transform = '';
+}
+stickEl.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); initAudio();
+  stickId = e.pointerId; stickEl.setPointerCapture(e.pointerId); stickUpdate(e);
+});
+stickEl.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) stickUpdate(e); });
+stickEl.addEventListener('pointerup', (e) => { if (e.pointerId === stickId) stickRelease(); });
+stickEl.addEventListener('pointercancel', (e) => { if (e.pointerId === stickId) stickRelease(); });
+$('btn-charge').addEventListener('pointerdown', (e) => { e.preventDefault(); initAudio(); if (G.S && !G.S.paused) { bossSkill('charge'); refreshHUD(); } });
 
 // clavier
 const keys = new Set();
@@ -255,25 +253,29 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   keys.add(k);
   const n = parseInt(e.key, 10);
-  if (n >= 1 && n <= 5) togglePortalMode(DEMONS[n - 1]);
-  if (k === 'escape') { if (G.ui.mode === 'portal') G.ui.mode = 'orders'; else deselect(); }
-  if (k === 'f') orderAttack();
-  if (k === 'g') orderHold();
-  if (k === 'x') splitSelection();
-  if (k === 't') selectAll();
-  if (k === 'c' || k === ' ') { e.preventDefault(); toggleFollow(); }
+  if (n >= 1 && n <= 5) selectType(DEMONS[n - 1]);
+  if (k === 'c') toggleFollow();
+  if (k === ' ' || k === 'r') { e.preventDefault(); if (G.S.arena) bossSkill('charge'); else if (k === ' ') toggleFollow(); }
   if (k === '+' || k === '=') zoomStep(1);
   if (k === '-') zoomStep(-1);
-  if (k === 'r') bossSkill('charge');
-  if (k === 'e') bossSkill('invocation');
-  if (k === 'b' && G.S.boss) { G.S.selected = new Set([G.S.boss]); }
   if (k === 'p') togglePause();
   if (k === 'enter') skipArrival();
   refreshHUD();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+const KL = ['arrowleft', 'a', 'q'], KR = ['arrowright', 'd'], KU = ['arrowup', 'w', 'z'], KD = ['arrowdown', 's'];
+const held = (list) => list.some((k) => keys.has(k));
 export function panKeys(dt) {
   if (!G.S) return;
+  // dans l'arène, le clavier pilote le boss
+  if (G.S.arena && G.S.boss) {
+    if (stickId !== null) return;
+    const x = (held(KR) ? 1 : 0) - (held(KL) ? 1 : 0), y = (held(KD) ? 1 : 0) - (held(KU) ? 1 : 0);
+    const l = Math.hypot(x, y) || 1;
+    G.ui.stick.x = x / l; G.ui.stick.y = y / l;
+    if ((x || y) && !G.cam.follow) { G.cam.follow = true; refreshCamButtons(); }
+    return;
+  }
   const sp = 220 * dt / G.cam.z;
   if (['arrowleft', 'a', 'q', 'arrowright', 'd', 'arrowup', 'w', 'z', 'arrowdown', 's'].some((k) => keys.has(k))) stopFollow();
   if (keys.has('arrowleft') || keys.has('a') || keys.has('q')) G.cam.x -= sp;
@@ -296,17 +298,11 @@ function toggleFollow() {
 
 // ---------- Boutons ----------
 const on = (id, fn) => $(id).addEventListener('click', () => { initAudio(); if (G.S) { fn(); refreshHUD(); } });
-on('cmd-orders', () => { G.ui.mode = 'orders'; });
-on('cmd-attack', orderAttack);
-on('cmd-hold', orderHold);
-on('cmd-split', splitSelection);
-on('cmd-all', selectAll);
-on('cmd-box', () => { G.ui.box = !G.ui.box; });
 on('cmd-center', toggleFollow);
 on('cmd-zoom', () => { setZoom(G.cam.z >= 3 ? 1 : G.cam.z + 1); refreshCamButtons(); });
-on('boss-select', () => { if (G.S.boss) { G.S.selected = new Set([G.S.boss]); centerOn(G.S.boss.x, G.S.boss.y); } });
-on('boss-charge', () => bossSkill('charge'));
-on('boss-invocation', () => bossSkill('invocation'));
+on('dbg-exhaust', debugExhaust);
+on('dbg-stock', debugStock);
+on('dbg-heal', debugBossHeal);
 on('btn-release', skipArrival);
 
 export function togglePause(force) {
@@ -337,9 +333,24 @@ export function showTitle() {
   });
 }
 
+let debugLevel = 5;
+$('btn-debug-level').addEventListener('click', (e) => {
+  debugLevel = debugLevel >= 9 ? 1 : debugLevel + 1;
+  e.currentTarget.textContent = `SLAYER NIV ${debugLevel}`;
+});
+$('btn-debug-arena').addEventListener('click', () => {
+  initAudio(); lockLandscape();
+  G.debug = true;
+  $('screen-title').classList.add('hidden');
+  $('screen-over').classList.add('hidden');
+  debugArena(0, debugLevel);
+  resize();
+});
+
 export function launch(i) {
   initAudio();
   lockLandscape();
+  G.debug = false;
   $('screen-title').classList.add('hidden');
   $('screen-over').classList.add('hidden');
   startLevel(i);
@@ -350,7 +361,7 @@ export function onLevelLoaded() {
   renderLevel();
   G.cam.follow = false;
   const S = G.S;
-  if (S.arena && S.boss) { if (G.cam.z > 2) G.cam.z = 2; centerOn((S.hero.x + S.boss.x) / 2, (S.hero.y + S.boss.y) / 2); }
+  if (S.arena && S.boss) { if (G.cam.z > 2) G.cam.z = 2; G.cam.follow = true; centerOn(S.boss.x, S.boss.y); }
   else centerOn(S.hero.x + 40 * (3 - G.cam.z) + 20, S.hero.y);
   refreshCamButtons();
 }
@@ -375,7 +386,7 @@ export function showOver(playerWon) {
   if (next) { $('btn-next').disabled = !next.ready; $('btn-next').textContent = next.ready ? `NIVEAU SUIVANT : ${next.name}` : `${next.name} : BIENTÔT`; }
   $('screen-over').classList.remove('hidden');
 }
-$('btn-again').addEventListener('click', () => launch(G.levelIndex));
+$('btn-again').addEventListener('click', () => { if (G.debug) $('btn-debug-arena').click(); else launch(G.levelIndex); });
 $('btn-next').addEventListener('click', () => launch(G.levelIndex + 1));
 $('btn-menu').addEventListener('click', () => { G.S = null; showTitle(); });
 $('btn-help').addEventListener('click', () => $('screen-help').classList.remove('hidden'));

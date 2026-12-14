@@ -22,12 +22,19 @@ Aucune dépendance, aucune étape de build. Chaque push sur `main` republie le j
 - Chaque niveau est un **labyrinthe**. Le slayer entre d'un côté et doit sortir de l'autre,
   en **enfonçant les portes blindées** qui séparent les zones.
 - La sortie est scellée par le **grand pentacle** gravé quelque part dans le niveau :
-  le slayer doit le **briser**… ou **tuer le boss** si vous l'avez invoqué.
+  le slayer doit le **briser** avant que vous n'ayez accompli le rituel.
 - Il gagne de l'expérience en tuant vos démons et en détruisant vos portails, et débloque
   ses armes avec les niveaux : fusil à pompe, grenades, ruée, sulfateuse, lance-roquettes, gros canon.
-- Il a **3 vies**. À chaque mort, il revient au dernier point de passage (la dernière porte enfoncée),
-  et vous débloquez un nouveau démon.
-- **Victoire** : tuer le slayer 3 fois. **Défaite** : il franchit la sortie.
+- **La horde ne peut pas le tuer** : elle vide son **endurance**. Épuisé, il court s'abriter à la
+  dernière porte enfoncée et lève un **dôme de force** (qui repousse la horde) le temps de récupérer,
+  puis ressort avec une onde de choc. Chaque épuisement vous débloque un démon et une fissure.
+  Votre rôle : le **ralentir** le temps d'accomplir le rituel.
+- **Combat final** : 10 possédés sacrifiés sur le grand pentacle invoquent le boss et ouvrent
+  l'**arène** (quelques murs pour se couvrir). Le slayer y joue des **patterns** :
+  tir en tournant autour du boss, zones marquées en rouge qui explosent, ruée-bélier annoncée par une
+  ligne, salve en spirale. La horde épuise toujours son endurance, mais **le dôme ne protège pas du boss** :
+  il faut le frapper **3 fois sous son dôme**. À chaque coup, il revient pour une nouvelle phase, plus enragé.
+- **Victoire** : 3 coups dans le dôme. **Défaite** : il franchit la sortie, ou il abat votre boss dans l'arène.
 
 ### Vos armes
 
@@ -35,7 +42,7 @@ Aucune dépendance, aucune étape de build. Chaque push sur `main` republie le j
 |---|---|
 | **Portails** | Mini-pentacles qui vomissent des démons. Choisir un démon en bas, toucher le sol (1 fissure ◆), toucher le portail pour le remplir. Ils s'effondrent au bout de 40 s. Interdit trop près du slayer ou dans son champ de vision. |
 | **Humains** | Patients, soignants et visiteurs neutres. Toucher un humain le convertit en **possédé**. |
-| **Rituel** | Amener 8 possédés sur le grand pentacle invoque le **boss** du niveau, que vous contrôlez (CHARGE, INVOCATION). Les âmes suivantes le soignent. |
+| **Rituel** | Amener 10 possédés sur le grand pentacle invoque le **boss** du niveau et ouvre l'arène du combat final. Vous contrôlez le boss (CHARGE, INVOCATION). |
 | **Essaims** | Toucher un démon sélectionne son essaim. Toucher le sol = embuscade à cet endroit (ils attaquent quand le slayer passe). Toucher le slayer = attaque. Boutons ATTAQUE / ATTENTE / DIVISER / TOUS / CADRE. |
 | **Conduits** | Les démons passent par les conduits : **les portes blindées ne les arrêtent pas**. |
 

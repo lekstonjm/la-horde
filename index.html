@@ -26,7 +26,7 @@
         <span id="hero-weapons"></span>
       </div>
       <div class="mid">
-        <span title="Vies du slayer : tue-le 3 fois">VIES <b id="lives"></b></span>
+        <span id="lives-box" title="Épuisements du slayer (la horde ne peut pas le tuer, seulement l'épuiser)"><i id="lives-label">ÉPUISÉ</i> <b id="lives"></b></span>
         <span title="Âmes sacrifiées sur le grand pentacle">RITUEL <b id="ritual"></b></span>
         <span title="Fissures : charges pour ouvrir un portail">FISSURES <b id="fissures"></b></span>
         <span title="Portails actifs">PORTAILS <b id="portal-count"></b></span>
@@ -81,15 +81,16 @@
     <h2>COMMENT JOUER</h2>
     <ul class="rules">
       <li>Le <b>slayer</b> traverse le niveau de l'entrée jusqu'à la sortie en enfonçant les portes blindées. Il gagne des niveaux et de nouvelles armes.</li>
-      <li>Pour sortir, il doit <b>briser le grand pentacle</b> gravé dans le niveau… ou <b>tuer le boss</b> s'il a été invoqué.</li>
+      <li>Pour sortir, il doit <b>briser le grand pentacle</b> gravé dans le niveau. Ta horde ne peut pas le tuer : elle <b>vide son endurance</b>. Épuisé, il court s'abriter à la dernière porte enfoncée et se protège sous un <b>dôme de force</b> le temps de récupérer.</li>
       <li><b>Portails</b> : choisis un démon en bas, touche le sol pour ouvrir un mini-pentacle (1 fissure ◆), touche-le pour le remplir. Il s'effondre au bout de 40 s.</li>
-      <li><b>Humains</b> : touche-les pour les convertir en possédés. Amène 8 possédés sur le grand pentacle pour invoquer le boss, que tu contrôles ensuite.</li>
+      <li><b>Humains</b> : touche-les pour les convertir en possédés. Amène 10 possédés sur le grand pentacle pour invoquer le boss, que tu contrôles ensuite.</li>
+      <li><b>Combat final</b> : l'invocation ouvre l'<b>arène</b>. Le slayer y enchaîne des patterns (zones marquées en rouge, ruées, salves en spirale) : écarte le boss des zones rouges. Épuise-le avec la horde, puis <b>frappe-le avec le boss sous son dôme</b> (la CHARGE est idéale) : le dôme ne protège pas du boss. 3 coups et il meurt ; à chaque coup il revient plus enragé.</li>
       <li><b>Essaims</b> : touche un démon pour sélectionner son essaim. Touche le sol pour le poster en embuscade, le slayer pour attaquer. ATTENTE, ATTAQUE, DIVISER en bas.</li>
       <li>Les démons passent par les conduits : <b>les portes ne les arrêtent pas</b>. Profite-en pour prendre de l'avance.</li>
-      <li><b>Caméra</b> : glisse le doigt sur la carte, touche la minicarte, ou ◎ pour retrouver le slayer.</li>
-      <li><b>Victoire</b> : tue le slayer 3 fois. <b>Défaite</b> : il franchit la sortie.</li>
+      <li><b>Caméra</b> : glisse le doigt sur la carte, pince pour zoomer (🔍), touche la minicarte, ou ◎ pour suivre le slayer.</li>
+      <li><b>Victoire</b> : 3 coups du boss dans le dôme. <b>Défaite</b> : le slayer franchit la sortie, ou abat ton boss dans l'arène.</li>
     </ul>
-    <p class="keys">Clavier : ZQSD/flèches caméra · 1-5 portails · F attaque · G attente · X diviser · T tous · C slayer · B/R/E boss · clic droit déplacer · glisser = cadre</p>
+    <p class="keys">Clavier : ZQSD/flèches caméra · 1-5 portails · F attaque · G attente · X diviser · T tous · C suivre · molette ou +/- zoom · B/R/E boss · clic droit déplacer · glisser = cadre</p>
     <div class="row"><button id="btn-help-close" class="big">COMPRIS</button></div>
   </section>
 

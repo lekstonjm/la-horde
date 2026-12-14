@@ -1,7 +1,7 @@
 // =====================================================================
 //  Interface : HUD, cartes de démons, commandes d'essaim, entrées.
 // =====================================================================
-import { VW, VH, T, DEMONS, TYPES, FISSURE_MAX, MAX_PORTALS, RITUAL, WEAPONS, xpNeed, BOSS_SKILLS } from './config.js';
+import { VW, VH, T, DEMONS, TYPES, FISSURE_MAX, MAX_PORTALS, RITUAL, WEAPONS, xpNeed, BOSS_SKILLS, ARENA } from './config.js';
 import { G } from './state.js';
 import { LEVELS } from './levels.js';
 import {
@@ -64,9 +64,15 @@ export function refreshHUD() {
   $('hero-hp').style.width = `${Math.max(0, h.dead ? 0 : h.hp / h.maxHp) * 100}%`;
   $('hero-xp').style.width = `${(h.xp / xpNeed(h.level)) * 100}%`;
   $('hero-weapons').textContent = Object.values(WEAPONS).filter((w) => h.level >= w.level).map((w) => w.name).join(' · ');
-  $('lives').textContent = '♥'.repeat(Math.max(0, S.lives)) + '♡'.repeat(Math.max(0, 3 - S.lives));
+  if (S.arena) {
+    $('lives-label').textContent = 'COUPS';
+    $('lives').textContent = '◆'.repeat(S.touches) + '◇'.repeat(Math.max(0, ARENA.touches - S.touches));
+  } else {
+    $('lives-label').textContent = 'ÉPUISÉ';
+    $('lives').textContent = S.exhausts + '×';
+  }
   const P = S.pentacle;
-  $('ritual').textContent = P.destroyed ? 'BRISÉ' : P.summoned ? 'BOSS !' : `${P.souls}/${RITUAL.souls}`;
+  $('ritual').textContent = P.destroyed ? 'BRISÉ' : S.arena ? `PHASE ${S.arenaPhase}` : `${P.souls}/${RITUAL.souls}`;
   let f = '';
   for (let i = 0; i < FISSURE_MAX; i++) f += i < S.fissures ? '◆' : '◇';
   $('fissures').textContent = f;
@@ -103,6 +109,9 @@ export function refreshHUD() {
 function hintText(nSel) {
   const S = G.S;
   if (G.ui.mode === 'portal') return `PORTAIL : touche le sol pour ouvrir un portail de ${TYPES[G.ui.portalType].name.toLowerCase()}s (1 fissure), touche un portail pour le remplir. Retouche la carte pour revenir aux ordres.`;
+  if (S.arena && S.hero.state === 'dome') return `LE SLAYER EST SOUS SON DÔME : frappe-le avec le boss (CHARGE !) avant qu'il ne récupère. Coup ${S.touches + 1}/${ARENA.touches}.`;
+  if (S.arena && S.hero.state === 'retreat') return 'Le slayer est épuisé et court s\'abriter : suis-le avec le boss !';
+  if (S.arena && S.boss && S.selected.has(S.boss)) return 'COMBAT FINAL : esquive les zones rouges, épuise le slayer avec la horde, puis frappe-le 3 fois dans son dôme.';
   if (S.boss && S.selected.has(S.boss)) return 'BOSS : touche le sol pour le déplacer, le slayer pour l\'attaquer. CHARGE et INVOCATION en bas.';
   if (nSel) return `${nSel} démon${nSel > 1 ? 's' : ''} sélectionné${nSel > 1 ? 's' : ''} : touche le sol pour les poster en embuscade, le slayer pour attaquer, le grand pentacle pour sacrifier les possédés.`;
   return 'Touche un humain pour le convertir · touche un démon pour sélectionner son essaim · choisis un démon en bas pour ouvrir des portails.';
@@ -275,7 +284,7 @@ export function panKeys(dt) {
 
 function centerOnHero() {
   const S = G.S, h = S.hero;
-  centerOn(h.dead ? h.checkpoint.x : h.x, h.dead ? h.checkpoint.y : h.y);
+  centerOn(h.x, h.y);
 }
 // ◎ : caméra qui suit le slayer (un déplacement manuel la libère)
 function toggleFollow() {
@@ -338,24 +347,27 @@ export function launch(i) {
 export function onLevelLoaded() {
   renderLevel();
   G.cam.follow = false;
-  centerOn(G.S.hero.x + 40 * (3 - G.cam.z) + 20, G.S.hero.y);
+  const S = G.S;
+  if (S.arena && S.boss) { if (G.cam.z > 2) G.cam.z = 2; centerOn((S.hero.x + S.boss.x) / 2, (S.hero.y + S.boss.y) / 2); }
+  else centerOn(S.hero.x + 40 * (3 - G.cam.z) + 20, S.hero.y);
   refreshCamButtons();
 }
 
 export function showOver(playerWon) {
   const S = G.S;
   const m = Math.floor(S.t / 60), s = Math.floor(S.t % 60);
-  $('over-title').textContent = playerWon ? 'LE SLAYER EST TOMBÉ' : 'LE SLAYER S\'EST ÉCHAPPÉ';
+  $('over-title').textContent = playerWon ? 'LE SLAYER EST TOMBÉ' : S.arena ? 'LE BOSS EST TERRASSÉ' : 'LE SLAYER S\'EST ÉCHAPPÉ';
   $('over-title').className = playerWon ? 'win' : 'lose';
   $('over-sub').textContent = playerWon
-    ? `${G.L.name.toLowerCase()} appartient désormais aux démons.`
-    : 'Il a traversé tout le niveau et franchi la sortie des urgences.';
+    ? `Frappé ${ARENA.touches} fois dans son dôme. ${LEVELS[G.levelIndex].name} appartient désormais aux démons.`
+    : S.arena ? 'Le slayer a abattu ton boss dans l\'arène.' : 'Il a brisé le grand pentacle avant le rituel et franchi la sortie.';
   $('over-stats').innerHTML = `
     Durée : ${m}m${String(s).padStart(2, '0')}s<br>
     Niveau du slayer : ${S.hero.level}<br>
     Démons envoyés : ${S.stats.sent} · massacrés : ${S.stats.slain}<br>
     Humains convertis : ${S.stats.converted} · âmes sacrifiées : ${S.pentacle.souls}<br>
-    Portes enfoncées : ${S.stats.doorsBroken} · portails détruits : ${S.stats.portalsBroken}`;
+    Portes enfoncées : ${S.stats.doorsBroken} · portails détruits : ${S.stats.portalsBroken}<br>
+    Slayer épuisé : ${S.exhausts} fois${S.arena ? ` · coups dans le dôme : ${S.touches}/${ARENA.touches}` : ""}`;
   const next = LEVELS[G.levelIndex + 1];
   $('btn-next').classList.toggle('hidden', !playerWon || !next);
   if (next) { $('btn-next').disabled = !next.ready; $('btn-next').textContent = next.ready ? `NIVEAU SUIVANT : ${next.name}` : `${next.name} : BIENTÔT`; }

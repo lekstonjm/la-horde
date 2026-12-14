@@ -5,9 +5,7 @@
 export const T = 10;               // taille d'une tuile en pixels
 export const VW = 384, VH = 216;   // taille de la vue (pixels logiques)
 
-export const HERO_LIVES = 3;       // le joueur gagne le niveau s'il tue le slayer 3 fois
 export const ARRIVAL_TIME = 30;    // secondes avant l'arrivée du slayer
-export const RESPAWN_TIME = 4;     // secondes avant le retour du slayer après une mort
 export const UNLOCK_EVERY = 60;    // un nouveau démon toutes les X secondes
 
 export const FISSURE_MAX = 3;      // charges pour ouvrir un portail
@@ -15,7 +13,7 @@ export const FISSURE_REGEN = 12;   // secondes pour regagner une charge
 export const MAX_PORTALS = 4;
 export const PORTAL = { hp: 180, life: 40, r: 7, spawnEvery: 0.35, xp: 15, minHeroDist: 70, minGap: 20 };
 
-export const RITUAL = { souls: 8, r: 26, hp: 500, healPerSoul: 150 };
+export const RITUAL = { souls: 10, r: 26, hp: 500, healPerSoul: 150 };
 export const CONVERT_TIME = 1.2;   // durée de la transformation d'un humain
 
 export const AGGRO = 75;           // un essaim en attente attaque le slayer à cette distance
@@ -40,7 +38,40 @@ export const BOSS_SKILLS = {
 };
 
 // Le slayer : ses armes arrivent avec les niveaux.
+// hp = son ENDURANCE : la horde ne peut pas le tuer, seulement l'épuiser.
 export const HERO = { hp: 200, speed: 30, regen: 1, hpPerLevel: 20 };
+
+// Épuisé, le slayer court se mettre à l'abri et lève un dôme de force
+// le temps de récupérer. Dans l'exploration, il s'abrite à la dernière porte
+// enfoncée ; dans l'arène, derrière le couvert le plus loin du boss.
+export const DOME = {
+  r: 16,             // rayon du dôme (repousse la horde)
+  recover: 6,        // secondes pour remonter toute l'endurance
+  retreat: 5,        // durée max de la fuite (exploration)
+  retreatArena: 2.2, // durée max de la fuite (arène)
+  blast: 80,         // onde de choc quand il ressort
+};
+
+// Combat final : le boss doit frapper 3 fois le slayer DANS son dôme.
+export const ARENA = {
+  touches: 3,
+  bossHp: 3200,
+  healOnTouch: 500,  // le sang du slayer nourrit le boss
+  bossArmor: 0.4,
+  regen: 2,          // récupération lente du slayer pendant le combat
+  bossSpeed: 21,     // le boss est plus vif dans l'arène    // part des dégâts que le boss encaisse dans l'arène
+  maxCarried: 40,    // démons de la horde qui suivent le boss dans l'arène
+  // patterns du slayer, par phase (1, 2, 3)
+  patterns: [
+    ['strafe', 'barrage', 'strafe', 'barrage'],
+    ['strafe', 'dash', 'strafe', 'barrage'],
+    ['strafe', 'nova', 'dash', 'strafe', 'barrage'],
+  ],
+  strafeTime: [4.5, 3.8, 3.2],
+  barrage: { n: [3, 4, 6], r: 22, delay: [1.2, 1.0, 0.85], dmg: [110, 140, 170] },
+  dash: { warn: [0, 0.8, 0.6], speed: 230, dmg: [0, 180, 220] },
+  nova: { time: 2.4, every: 0.06, dmg: 7, speed: 150 },
+};
 export const xpNeed = (lvl) => 15 + lvl * 12;
 
 export const WEAPONS = {

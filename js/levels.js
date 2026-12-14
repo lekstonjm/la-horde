@@ -187,8 +187,42 @@ function hospital() {
   return L;
 }
 
+// ---------------------------------------------------------------------
+//  ARÈNE DE L'HÔPITAL : le bloc infernal, où se joue le combat final.
+//  Quelques murs pour se protéger, le grand pentacle au centre.
+// ---------------------------------------------------------------------
+function hospitalArena() {
+  const B = makeBuilder(48, 30);
+  const L = B.L;
+  Object.assign(L, {
+    id: 'hospital-arena', name: 'LE BLOC INFERNAL', arena: true,
+    boss: { name: 'LE CHIRURGIEN', sprite: 'surgeon' },
+    colors: {
+      bg: '#0a0307', floorA: '#140812', floorB: '#170a15', grout: '#08030a', speck: '#2a1020',
+      wall: '#1d1030', wallTop: '#33204f', wallEdge: '#55307a', wallDark: '#0a0512',
+      furn: '#3a4668', furnTop: '#56648c', sheet: '#8696bb', steel: '#5b6577', light: 'rgba(200,22,30,',
+    },
+  });
+  B.carve(1, 1, 46, 28);
+  // couverts : piliers et murets
+  for (const [x, y] of [[9, 6], [36, 6], [9, 21], [36, 21]]) B.wall(x, y, x + 2, y + 2);
+  B.wall(20, 4, 27, 4); B.wall(20, 25, 27, 25);
+  B.wall(5, 13, 5, 16); B.wall(42, 13, 42, 16);
+  B.furn(15, 12, 16, 13, DECO.OPTABLE); B.furn(31, 16, 32, 17, DECO.OPTABLE);
+  B.decor(17, 9, 30, 20, DECO.GRATE);
+  B.decor(1, 1, 46, 2, DECO.HAZARD);
+  B.label(2, 27, 'BLOC INFERNAL');
+  for (const [x, y] of [[1, 1], [46, 1], [1, 28], [46, 28], [23, 4], [23, 25]]) B.light(x, y);
+  L.pentacle = { x: 24 * 10, y: 14 * 10 + 5 };
+  L.start = { x: 4 * 10 + 5, y: 14 * 10 + 5 };
+  L.bossStart = { x: 40 * 10, y: 14 * 10 + 5 };
+  // abris du slayer : derrière les couverts
+  L.refuges = [[12, 4], [35, 4], [12, 25], [35, 25], [3, 14], [44, 14], [24, 2], [24, 27]].map(([x, y]) => ({ x: x * 10 + 5, y: y * 10 + 5 }));
+  return L;
+}
+
 export const LEVELS = [
-  { id: 'hospital', name: "L'Hôpital", build: hospital, ready: true, desc: 'Chambres, bloc opératoire, morgue. Bleu nuit.' },
+  { id: 'hospital', name: "L'Hôpital", build: hospital, arena: hospitalArena, ready: true, desc: 'Chambres, bloc opératoire, morgue. Bleu nuit.' },
   { id: 'city', name: 'La Ville', build: null, ready: false, desc: 'Bientôt.' },
   { id: 'base', name: 'La Base militaire', build: null, ready: false, desc: 'Bientôt.' },
 ];

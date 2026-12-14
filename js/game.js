@@ -2,7 +2,7 @@
 //  Logique du jeu : le slayer, la horde, les humains, le rituel, le boss.
 // =====================================================================
 import {
-  T, HERO_LIVES, ARRIVAL_TIME, RESPAWN_TIME, UNLOCK_EVERY, FISSURE_MAX, FISSURE_REGEN, MAX_PORTALS,
+  T, ARRIVAL_TIME, UNLOCK_EVERY, DOME, ARENA, FISSURE_MAX, FISSURE_REGEN, MAX_PORTALS,
   PORTAL, RITUAL, CONVERT_TIME, AGGRO, DISENGAGE, DEMONS, TYPES, BOSS_SKILLS, HERO, xpNeed, WEAPONS,
 } from './config.js';
 import { G } from './state.js';
@@ -38,7 +38,7 @@ export function startLevel(index) {
     swarms: new Map(), selected: new Set(),
     stock: {}, unlocked: 1, unlockT: UNLOCK_EVERY, fissures: FISSURE_MAX, fissureT: 0,
     pentacle: { x: L.pentacle.x, y: L.pentacle.y, r: RITUAL.r, souls: 0, hp: RITUAL.hp, maxHp: RITUAL.hp, destroyed: false, summoned: false, flash: 0, anim: 0 },
-    boss: null, exitOpen: false, lives: HERO_LIVES, kills: 0,
+    boss: null, exitOpen: false, arena: false, touches: 0, exhausts: 0, warns: [],
     stats: { sent: 0, slain: 0, converted: 0, portalsBroken: 0, doorsBroken: 0 },
     over: null, paused: false, shake: 0,
     heroField: new Int16Array(L.w * L.h), heroFieldT: 0,
@@ -62,7 +62,7 @@ export function startLevel(index) {
 function makeHero(start) {
   return {
     x: start.x, y: start.y, r: 4.5, hp: HERO.hp, maxHp: HERO.hp, level: 1, xp: 0, speed: HERO.speed,
-    dead: false, respawnT: 0, face: 1, anim: 0, flash: 0, invuln: 0, cds: {}, aim: 0, muzzle: 0,
+    dead: false, state: 'fight', refuge: null, retreatT: 0, pat: null, face: 1, anim: 0, flash: 0, invuln: 0, cds: {}, aim: 0, muzzle: 0,
     target: null, targetT: 0, breach: null, dash: null, moving: false, checkpoint: { x: start.x, y: start.y },
   };
 }
@@ -79,7 +79,7 @@ export function canPlacePortal(x, y) {
   if (collides(x, y, PORTAL.r - 1, solidHero)) return 'Il y a un obstacle';
   if (S.portals.length >= MAX_PORTALS) return `Maximum ${MAX_PORTALS} portails`;
   if (!S.hero.dead && dist({ x, y }, S.hero) < PORTAL.minHeroDist) return 'Trop près du slayer';
-  if (!S.hero.dead && dist({ x, y }, S.hero) < 160 && lineOfSight(S.hero.x, S.hero.y, x, y)) return 'Le slayer voit cet endroit';
+  if (!S.arena && !S.hero.dead && dist({ x, y }, S.hero) < 160 && lineOfSight(S.hero.x, S.hero.y, x, y)) return 'Le slayer voit cet endroit';
   if (dist({ x, y }, S.pentacle) < S.pentacle.r + 12) return 'Pas sur le grand pentacle';
   for (const p of S.portals) if (dist({ x, y }, p) < PORTAL.minGap) return "Trop près d'un autre portail";
   if (S.fissures < 1) return 'Plus de fissures (attends)';
@@ -248,7 +248,7 @@ export function bossSkill(k) {
   if (!b || b.dead) return;
   if ((b.cds[k] || 0) > 0) { sfx('deny'); return; }
   if (k === 'charge') {
-    if (h.dead || dist(b, h) > 130) { hooks.toast('Le slayer est trop loin pour charger', 'warn'); sfx('deny'); return; }
+    if (h.dead || dist(b, h) > 140) { hooks.toast('Le slayer est trop loin pour charger', 'warn'); sfx('deny'); return; }
     const a = Math.atan2(h.y - b.y, h.x - b.x);
     b.dash = { vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, t: 0.55, hit: false };
     sfx('roar'); shake(3);
@@ -265,22 +265,51 @@ export function bossSkill(k) {
   b.cds[k] = BOSS_SKILLS[k].cd;
 }
 
-function summonBoss() {
-  const S = G.S, P = S.pentacle, L = G.L;
+// Le rituel est accompli : on bascule dans l'arène du combat final.
+export function summonBoss() {
+  const S = G.S, P = S.pentacle;
   P.summoned = true;
-  const sw = newSwarm('hold', P.x, P.y);
-  const b = spawnMob('boss', P.x, P.y, sw.id);
+  const def = LEVELS[G.levelIndex];
+  const A = def.arena();
+  prepareLevel(A);
+  G.L = A;
+  const h = S.hero;
+  // la horde suit le boss (les plus proches du pentacle d'abord)
+  const carried = S.mobs.filter((m) => !m.dead).sort((a, b) => dist(a, P) - dist(b, P)).slice(0, ARENA.maxCarried);
+  Object.assign(S, {
+    arena: true, phase: 'action', exitOpen: false, touches: 0, arenaPhase: 1,
+    portals: [], humans: [], pickups: [], bullets: [], parts: [], fx: [], texts: [], drops: [], gibs: [], warns: [],
+    mobs: [], swarms: new Map(), selected: new Set(),
+    heroField: new Int16Array(A.w * A.h), pathField: new Float64Array(A.w * A.h), pathT: 0, pathGoal: null,
+    fissures: FISSURE_MAX,
+    pentacle: { x: A.pentacle.x, y: A.pentacle.y, r: RITUAL.r, souls: P.souls, hp: 1, maxHp: 1, destroyed: false, summoned: true, flash: 0, anim: 0 },
+  });
+  Object.assign(h, { x: A.start.x, y: A.start.y, hp: h.maxHp, state: 'fight', dash: null, breach: null, target: null, invuln: 2, pat: null, checkpoint: { ...A.start } });
+  const sw = newSwarm('attack');
+  for (const m of carried) {
+    for (let k = 0; k < 30; k++) {
+      const x = A.bossStart.x - 30 + Math.random() * 60, y = A.bossStart.y - 80 + Math.random() * 160;
+      if (!collides(x, y, m.r, solidMob)) { m.x = x; m.y = y; break; }
+    }
+    m.swarm = sw.id; m.engaged = false; m.kx = m.ky = 0;
+    S.mobs.push(m);
+  }
+  const b = spawnMob('boss', A.bossStart.x, A.bossStart.y, newSwarm('hold', A.bossStart.x, A.bossStart.y).id);
+  b.hp = b.maxHp = ARENA.bossHp;
+  b.speed = ARENA.bossSpeed;
   b.cds = { charge: 2, invocation: 4 };
   b.dash = null;
   S.boss = b;
   S.stats.sent--;
+  S.selected = new Set([b]);
   sfx('ritual'); setTimeout(() => sfx('roar'), 600);
   shake(10);
-  for (let i = 0; i < 80; i++) part(P.x, P.y, i % 3 ? '#ff4a3d' : '#eadbc8', 120, 1);
-  S.fx.push({ kind: 'ring', x: P.x, y: P.y, r: 4, max: 80, life: 0.8, t: 0.8, c: '#ff4a3d' });
-  hooks.toast(`${L.boss.name} S'ÉVEILLE ! Tu le contrôles.`, 'good');
-  S.selected = new Set([b]);
-  S.pathT = 0;
+  for (let i = 0; i < 80; i++) part(b.x, b.y, i % 3 ? '#ff4a3d' : '#eadbc8', 120, 1);
+  S.fx.push({ kind: 'ring', x: b.x, y: b.y, r: 4, max: 80, life: 0.8, t: 0.8, c: '#ff4a3d' });
+  updateHeroField();
+  hooks.onLevelLoaded();
+  hooks.toast(`${A.boss.name} S'ÉVEILLE ! COMBAT FINAL dans ${A.name}.`, 'good');
+  hooks.toast('Épuise le slayer, puis frappe-le 3 fois dans son dôme avec le boss.', 'good');
   hooks.onCardsChange();
 }
 
@@ -302,6 +331,7 @@ function spawnMob(type, x, y, swarmId) {
 
 function damageMob(m, d, kx = 0, ky = 0, fromHero = true) {
   if (m.dead) return;
+  if (m.type === 'boss' && G.S.arena) d *= ARENA.bossArmor;
   m.hp -= d; m.flash = 0.08;
   const mass = TYPES[m.type].mass;
   m.kx += kx / mass; m.ky += ky / mass;
@@ -330,9 +360,9 @@ function bossDied(b) {
   S.boss = null;
   shake(12); sfx('heroDie');
   spawnGore(b.x, b.y - 8, null, 'boss', 1.5);
-  hooks.toast(`${G.L.boss.name} EST TERRASSÉ. Le pentacle se brise.`, 'bad');
-  shatterPentacle();
+  hooks.toast(`${G.L.boss.name} EST TERRASSÉ PAR LE SLAYER.`, 'bad');
   hooks.onCardsChange();
+  endLevel(false);
 }
 
 function shatterPentacle() {
@@ -355,7 +385,7 @@ function explode(x, y, boom, fromHero) {
   for (let i = 0; i < 30; i++) part(x, y, i % 3 ? '#ff4a3d' : '#ffb347', 90, 0.5);
   hooks.stampBlood(x, y, 12, true);
   const R = boom.r ?? boom.aoe;
-  if (!fromHero && !h.dead && !h.dash && dist(h, { x, y }) < R + h.r) damageHero(boom.dmg);
+  if (!fromHero && !h.dead && !h.dash && dist(h, { x, y }) < R + h.r) damageHero(boom.dmg, false);
   for (const m of S.mobs) {
     if (m.dead) continue;
     const d = dist(m, { x, y });
@@ -424,13 +454,102 @@ function damageDoor(door, d) {
 // =====================================================================
 //  Le slayer
 // =====================================================================
-function damageHero(d) {
+// La horde ne tue pas le slayer : elle vide son endurance.
+// Seul le boss, en le frappant dans son dôme, peut l'abattre.
+function damageHero(d, fromBoss = false) {
   const S = G.S, h = S.hero;
-  if (h.dead || S.phase !== 'action' || h.invuln > 0) return;
+  if (h.dead || S.phase !== 'action' || S.over) return;
+  if (h.state === 'dome') { if (fromBoss && S.arena && h.invuln <= 0) touchSlayer(); return; }
+  if (h.state !== 'fight' || h.invuln > 0) return;
   h.hp -= d; h.flash = 0.1;
   hooks.stampBlood(h.x, h.y, 2);
   sfx('heroHurt');
-  if (h.hp <= 0) heroDie();
+  if (h.hp <= 0) exhaust();
+}
+
+function exhaust() {
+  const S = G.S, h = S.hero;
+  h.hp = 0;
+  Object.assign(h, { state: 'retreat', dash: null, breach: null, target: null });
+  S.exhausts++;
+  S.warns = S.warns.filter((w) => w.kind !== 'line');
+  h.retreatT = S.arena ? DOME.retreatArena : DOME.retreat;
+  h.refuge = S.arena ? arenaRefuge() : { ...h.checkpoint };
+  heroPathField(S.pathField, [[Math.floor(h.refuge.x / T), Math.floor(h.refuge.y / T)]]);
+  S.pathGoal = { kind: 'refuge', ...h.refuge };
+  sfx('heroHurt'); shake(5);
+  S.texts.push({ x: h.x, y: h.y - 18, s: 'ÉPUISÉ', life: 1.2, c: '#ffb347' });
+  if (S.arena) hooks.toast('Le slayer est épuisé ! Il va lever son dôme : FONCE avec le boss !', 'good');
+  else {
+    hooks.toast('Le slayer est épuisé : il fuit vers la dernière porte et se met sous son dôme.', 'good');
+    unlockNext('son épuisement');
+    S.fissures = Math.min(FISSURE_MAX, S.fissures + 1);
+  }
+}
+
+// abri le plus éloigné du boss, de préférence hors de sa vue
+function arenaRefuge() {
+  const S = G.S, h = S.hero, b = S.boss || h;
+  let best = null, bs = -Infinity;
+  for (const r of G.L.refuges) {
+    const sc = dist(r, b) - dist(r, h) * 0.6 + (lineOfSight(r.x, r.y, b.x, b.y) ? 0 : 60);
+    if (sc > bs) { bs = sc; best = r; }
+  }
+  return { ...best };
+}
+
+function raiseDome() {
+  const S = G.S, h = S.hero;
+  h.state = 'dome';
+  S.fx.push({ kind: 'ring', x: h.x, y: h.y - 3, r: 2, max: DOME.r + 4, life: 0.4, t: 0.4, c: '#8fb0dc' });
+  sfx('portal');
+}
+
+function dropDome() {
+  const S = G.S, h = S.hero;
+  h.state = 'fight'; h.hp = h.maxHp; h.invuln = 1.5;
+  blast(DOME.blast, 50 + h.level * 8);
+  if (!S.arena) hooks.toast('Le slayer a récupéré : il repart !', 'bad');
+  S.pathT = 0;
+  updateHeroField();
+}
+
+// onde de choc : repousse tout ce qui l'entoure
+function blast(R, dmg) {
+  const S = G.S, h = S.hero;
+  for (const m of S.mobs) {
+    if (m.dead) continue;
+    const d = dist(m, h);
+    if (d < R) damageMob(m, m.type === 'boss' ? dmg * 0.3 : dmg, (m.x - h.x) / (d || 1) * 220, (m.y - h.y) / (d || 1) * 220);
+  }
+  S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 4, max: R, life: 0.5, t: 0.5, c: '#8fb0dc' });
+  sfx('boom'); shake(6);
+}
+
+// Le boss a frappé le slayer dans son dôme
+function touchSlayer() {
+  const S = G.S, h = S.hero, b = S.boss;
+  S.touches++;
+  shake(14); sfx('heroDie');
+  spawnGore(h.x, h.y - 4, b ? Math.atan2(h.y - b.y, h.x - b.x) : null, 'hero', S.touches >= ARENA.touches ? 1.5 : 0.6);
+  S.fx.push({ kind: 'boom', x: h.x, y: h.y, r: 2, max: 40, life: 0.5, t: 0.5 });
+  if (S.touches >= ARENA.touches) { heroDie(); return; }
+  if (b) {
+    b.hp = Math.min(b.maxHp, b.hp + ARENA.healOnTouch);
+    S.texts.push({ x: b.x, y: b.y - 22, s: '+' + ARENA.healOnTouch, life: 1, c: '#ff4a3d' });
+  }
+  // il revient pour une nouvelle phase, plus enragé
+  S.arenaPhase = S.touches + 1;
+  for (let i = 0; i < 30; i++) part(h.x, h.y - 4, '#8fb0dc', 80, 0.6);
+  const A = G.L;
+  let spot = A.start;
+  if (b) for (const r of [A.start, ...A.refuges]) if (dist(r, b) > dist(spot, b)) spot = r;
+  Object.assign(h, { x: spot.x, y: spot.y, state: 'fight', hp: h.maxHp, invuln: 2, dash: null, pat: null });
+  for (let i = 0; i < 30; i++) part(h.x, h.y - 4, '#8fb0dc', 80, 0.6);
+  blast(60, 40);
+  S.warns = [];
+  hooks.toast(`TOUCHÉ ${S.touches}/${ARENA.touches} ! PHASE ${S.arenaPhase} : le slayer enrage.`, 'good');
+  updateHeroField();
 }
 
 function gainXp(n) {
@@ -440,7 +559,8 @@ function gainXp(n) {
   while (h.xp >= xpNeed(h.level)) {
     h.xp -= xpNeed(h.level);
     h.level++;
-    h.maxHp += HERO.hpPerLevel; h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.15);
+    h.maxHp += HERO.hpPerLevel;
+    if (!S.arena && h.state === 'fight') h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.15);
     sfx('level');
     S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 2, max: 30, life: 0.5, t: 0.5, c: '#ffb347' });
     const newW = Object.values(WEAPONS).find((w) => w.level === h.level);
@@ -451,32 +571,10 @@ function gainXp(n) {
 function heroDie() {
   const S = G.S, h = S.hero;
   h.dead = true;
-  S.kills++; S.lives--;
-  sfx('heroDie'); shake(10);
-  spawnGore(h.x, h.y - 4, null, 'hero', 1.5);
-  if (S.lives <= 0) { endLevel(true); return; }
-  hooks.toast(`LE SLAYER EST TOMBÉ ! Plus que ${S.lives} vie${S.lives > 1 ? 's' : ''}.`, 'good');
-  unlockNext('sa mort');
-  S.fissures = Math.min(FISSURE_MAX, S.fissures + 1);
-  h.respawnT = RESPAWN_TIME;
-  updateHeroField();
-}
-
-function respawnHero() {
-  const S = G.S, h = S.hero;
-  Object.assign(h, { x: h.checkpoint.x, y: h.checkpoint.y, hp: h.maxHp, dead: false, dash: null, breach: null, target: null, invuln: 3 });
-  for (const k in h.cds) h.cds[k] = 0.5;
-  // retour en force : il repousse tout ce qui l'attend
-  for (const m of S.mobs) {
-    if (m.dead) continue;
-    const d = dist(m, h);
-    if (d < 80) damageMob(m, 60 + h.level * 8, (m.x - h.x) / (d || 1) * 200, (m.y - h.y) / (d || 1) * 200);
-  }
-  S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 4, max: 80, life: 0.5, t: 0.5, c: '#ffb347' });
-  sfx('boom'); shake(6);
-  hooks.toast('Le slayer revient au dernier point de passage !', 'bad');
-  S.pathT = 0;
-  updateHeroField();
+  sfx('heroDie'); shake(16);
+  spawnGore(h.x, h.y - 4, null, 'hero', 2);
+  hooks.toast('LE SLAYER EST MORT !', 'good');
+  endLevel(true);
 }
 
 function heroGoal() {
@@ -486,7 +584,7 @@ function heroGoal() {
     for (const p of S.pickups) { const d = dist(p, h); if (d < bd && lineOfSight(h.x, h.y, p.x, p.y, solidHero)) { bd = d; best = p; } }
     if (best) return { kind: 'medkit', x: best.x, y: best.y, tiles: [[Math.floor(best.x / T), Math.floor(best.y / T)]] };
   }
-  if (S.boss && !S.boss.dead) return { kind: 'boss', x: S.boss.x, y: S.boss.y, tiles: [[Math.floor(S.boss.x / T), Math.floor(S.boss.y / T)]] };
+  if (S.arena && S.boss && !S.boss.dead) return { kind: 'boss', x: S.boss.x, y: S.boss.y, tiles: [[Math.floor(S.boss.x / T), Math.floor(S.boss.y / T)]] };
   if (!S.pentacle.destroyed) return { kind: 'pentacle', x: S.pentacle.x, y: S.pentacle.y, tiles: [[Math.floor(S.pentacle.x / T), Math.floor(S.pentacle.y / T)]] };
   return { kind: 'exit', x: L.exit[0][0] * T, y: L.exit[0][1] * T, tiles: L.exit };
 }
@@ -495,15 +593,35 @@ const heroPathBlocked = (tx, ty) => { const v = tileAt(tx, ty); return v === WAL
 
 function updateHero(dt) {
   const S = G.S, h = S.hero;
-  if (h.dead) {
-    h.respawnT -= dt;
-    if (h.respawnT <= 0 && !S.over) respawnHero();
-    return;
-  }
+  if (h.dead) return;
   h.flash -= dt; h.invuln -= dt; h.muzzle -= dt;
   if (S.phase !== 'action') { h.anim = 0; return; }
-  h.hp = Math.min(h.maxHp, h.hp + HERO.regen * dt);
   for (const k in WEAPONS) if (hasWeapon(k)) h.cds[k] = (h.cds[k] ?? 0) - dt;
+
+  // épuisé : il court s'abriter, puis récupère sous son dôme
+  if (h.state === 'retreat') {
+    h.retreatT -= dt;
+    const r = h.refuge;
+    let mx = r.x - h.x, my = r.y - h.y;
+    const st = flowStep(S.pathField, h.x, h.y, heroPathBlocked);
+    if (st && Math.hypot(mx, my) > 12) { mx = st.x - h.x; my = st.y - h.y; }
+    const ml = Math.hypot(mx, my);
+    if (Math.hypot(r.x - h.x, r.y - h.y) < 5 || h.retreatT <= 0) { raiseDome(); h.moving = false; return; }
+    if (ml > 0.1) {
+      move(h, mx / ml * h.speed * 1.6 * dt, my / ml * h.speed * 1.6 * dt, solidHero);
+      h.face = mx >= 0 ? 1 : -1; h.anim += dt * 12; h.moving = true;
+    }
+    if (Math.random() < 0.3) part(h.x, h.y - 2, '#98a4b8', 15, 0.3);
+    return;
+  }
+  if (h.state === 'dome') {
+    h.moving = false;
+    h.hp = Math.min(h.maxHp, h.hp + h.maxHp / DOME.recover * dt);
+    if (h.hp >= h.maxHp) dropDome();
+    return;
+  }
+  h.hp = Math.min(h.maxHp, h.hp + (S.arena ? ARENA.regen : HERO.regen) * dt);
+  if (S.arena) { updateHeroArena(dt); return; }
 
   // trousses de soin
   for (let i = S.pickups.length - 1; i >= 0; i--) {
@@ -592,6 +710,127 @@ function updateHero(dt) {
   if (shootAt) fireWeapons(shootAt, close.length);
 }
 
+// =====================================================================
+//  Le slayer dans l'arène : des patterns que le joueur doit lire et esquiver
+// =====================================================================
+function nextPattern() {
+  const S = G.S, h = S.hero, ph = Math.min(3, S.arenaPhase) - 1;
+  const list = ARENA.patterns[ph];
+  const i = h.pat ? (h.pat.i + 1) % list.length : 0;
+  const kind = list[i];
+  h.pat = { kind, i, t: 0, stage: 0, dir: Math.random() < 0.5 ? 1 : -1, emit: 0 };
+  if (kind === 'strafe') h.pat.t = ARENA.strafeTime[ph];
+  else if (kind === 'barrage') {
+    const B = ARENA.barrage, b = S.boss;
+    h.pat.t = B.delay[ph] + 0.5;
+    if (b) {
+      const lead = 0.5;
+      for (let k = 0; k < B.n[ph]; k++) {
+        const a = Math.random() * 6.28, r = k === 0 ? 0 : 12 + Math.random() * 26;
+        const x = b.x + (b.vx || 0) * lead + Math.cos(a) * r, y = b.y + (b.vy || 0) * lead + Math.sin(a) * r;
+        S.warns.push({ kind: 'circle', x, y, r: B.r, t: B.delay[ph] + k * 0.08, life: B.delay[ph] + k * 0.08, dmg: B.dmg[ph] });
+      }
+      hooks.toast('Le slayer marque une zone : écarte le boss !', '');
+    }
+    sfx('grenade');
+  } else if (kind === 'dash') {
+    const b = S.boss;
+    const a = b ? Math.atan2(b.y - h.y, b.x - h.x) : 0;
+    h.pat.a = a; h.pat.t = ARENA.dash.warn[ph] + 0.7;
+    S.warns.push({ kind: 'line', x: h.x, y: h.y, a, len: 150, w: 10, t: ARENA.dash.warn[ph], life: ARENA.dash.warn[ph] });
+    sfx('whirl');
+  } else if (kind === 'nova') {
+    h.pat.t = ARENA.nova.time + 0.6;
+    h.pat.spin = Math.random() * 6.28;
+    S.fx.push({ kind: 'ring', x: h.x, y: h.y - 3, r: 30, max: 4, life: 0.6, t: 0.6, c: '#ffb347' });
+  }
+}
+
+function updateHeroArena(dt) {
+  const S = G.S, h = S.hero, b = S.boss;
+  if (!b || b.dead) return;
+  const ph = Math.min(3, S.arenaPhase) - 1;
+  const rage = 1 + ph * 0.12;
+  if (h.dash) {
+    h.dash.t -= dt;
+    move(h, h.dash.vx * dt, h.dash.vy * dt, solidHero);
+    part(h.x, h.y, '#ffb347', 20, 0.3);
+    // ruée-bélier : tout ce qu'il traverse prend cher
+    for (const m of S.mobs) {
+      if (m.dead || h.dash.hits.has(m) || dist(m, h) > m.r + h.r + 3) continue;
+      h.dash.hits.add(m);
+      damageMob(m, m.type === 'boss' ? ARENA.dash.dmg[ph] : 80, h.dash.vx * 0.5, h.dash.vy * 0.5);
+      if (m.type === 'boss') shake(6);
+    }
+    if (h.dash.t <= 0) h.dash = null;
+    return;
+  }
+  if (!h.pat) nextPattern();
+  const P = h.pat;
+  P.t -= dt;
+
+  h.targetT -= dt;
+  if (h.targetT <= 0) { h.targetT = 0.12; h.target = pickTarget(); }
+  const close = [];
+  for (const m of S.mobs) if (!m.dead && m.type !== 'boss' && Math.abs(m.x - h.x) < 22 && Math.abs(m.y - h.y) < 22 && dist(m, h) < 18) close.push(m);
+
+  let mx = 0, my = 0, sp = h.speed * rage;
+  const db = dist(h, b);
+  if (P.kind === 'strafe') {
+    // tourne autour du boss à bonne distance, en fuyant la foule
+    const ax = (h.x - b.x) / (db || 1), ay = (h.y - b.y) / (db || 1);
+    const want = 75 + ph * 5;
+    mx = -ay * P.dir + ax * (db < want ? 1.4 : -0.6);
+    my = ax * P.dir + ay * (db < want ? 1.4 : -0.6);
+    if (close.length >= 3) { let cx = 0, cy = 0; for (const m of close) { cx += m.x; cy += m.y; } mx += (h.x - cx / close.length) * 0.3; my += (h.y - cy / close.length) * 0.3; }
+    // bloqué contre un mur : change de sens
+    P.stuck = (P.stuck || 0);
+    const ox = h.x, oy = h.y;
+    const ml = Math.hypot(mx, my) || 1;
+    move(h, mx / ml * sp * dt, my / ml * sp * dt, solidHero);
+    if (Math.hypot(h.x - ox, h.y - oy) < sp * dt * 0.3) { P.stuck += dt; if (P.stuck > 0.4) { P.dir = -P.dir; P.stuck = 0; } } else P.stuck = 0;
+    h.moving = true; h.anim += dt * 8;
+  } else if (P.kind === 'dash') {
+    h.aim = P.a; h.face = Math.cos(P.a) >= 0 ? 1 : -1; h.moving = false;
+    if (P.stage === 0 && P.t <= 0.7) {
+      P.stage = 1;
+      h.dash = { vx: Math.cos(P.a) * ARENA.dash.speed, vy: Math.sin(P.a) * ARENA.dash.speed, t: 150 / ARENA.dash.speed, hits: new Set() };
+      sfx('whirl'); shake(3);
+      return;
+    }
+  } else if (P.kind === 'nova') {
+    h.moving = false;
+    if (P.t < ARENA.nova.time) {
+      P.emit -= dt;
+      while (P.emit <= 0) {
+        P.emit += ARENA.nova.every;
+        P.spin += 0.37;
+        for (const off of [0, Math.PI]) {
+          const a = P.spin + off;
+          S.bullets.push({ kind: 'bullet', x: h.x + Math.cos(a) * 6, y: h.y - 4 + Math.sin(a) * 6, vx: Math.cos(a) * ARENA.nova.speed, vy: Math.sin(a) * ARENA.nova.speed, dmg: ARENA.nova.dmg, life: 1.4 });
+        }
+        sfx('minigun');
+      }
+      h.aim = P.spin; h.muzzle = 0.05;
+    }
+  } else h.moving = false;
+  if (P.t <= 0) nextPattern();
+  if (P.kind === 'strafe' || P.kind === 'barrage') {
+    const tgt = h.target;
+    if (tgt) fireWeapons(tgt, close.length);
+    else h.face = b.x >= h.x ? 1 : -1;
+  }
+}
+
+function updateWarns(dt) {
+  const S = G.S;
+  for (const w of S.warns) {
+    w.t -= dt;
+    if (w.t <= 0 && w.kind === 'circle') explode(w.x, w.y, { r: w.r, dmg: w.dmg }, true);
+  }
+  S.warns = S.warns.filter((w) => w.t > 0);
+}
+
 function doorTarget(d) {
   let bx = 0, by = 0;
   for (const [x, y] of d.tiles) { bx += x * T + 5; by += y * T + 5; }
@@ -602,6 +841,15 @@ function pickTarget() {
   const S = G.S, h = S.hero;
   const range = hasWeapon('minigun') ? WEAPONS.minigun.range : WEAPONS.shotgun.range + 10;
   let best = null, bd = Infinity;
+  if (S.arena) {
+    // dans l'arène : il se dégage d'abord de la horde collée à lui, sinon il vise le boss
+    for (const m of S.mobs) {
+      if (m.dead || m.type === 'boss') continue;
+      const d = dist(m, h);
+      if (d < 26 && d < bd && lineOfSight(h.x, h.y, m.x, m.y)) { bd = d; best = { kind: 'mob', ref: m, x: m.x, y: m.y - 3 }; }
+    }
+    if (best) return best;
+  }
   if (S.boss && !S.boss.dead && dist(S.boss, h) < range + 30 && lineOfSight(h.x, h.y, S.boss.x, S.boss.y)) return { kind: 'mob', ref: S.boss, x: S.boss.x, y: S.boss.y - 8 };
   // les portails sont prioritaires s'il n'est pas débordé
   let nearCount = 0;
@@ -743,6 +991,7 @@ export function update(dt) {
   updateHero(dt);
   updateMobs(dt);
   updateBullets(dt);
+  updateWarns(dt);
   updateGore(dt);
   if (S.boss) for (const k in S.boss.cds) S.boss.cds[k] -= dt;
 
@@ -778,7 +1027,7 @@ export function skipArrival() { if (G.S && G.S.phase === 'arrival') startAction(
 
 export function updateHeroField() {
   const S = G.S, h = S.hero;
-  const p = h.dead ? h.checkpoint : h;
+  const p = h;
   bfs(S.heroField, [[Math.floor(p.x / T), Math.floor(p.y / T)]], solidMob);
 }
 
@@ -883,8 +1132,8 @@ function updateMobs(dt) {
       part(m.x, m.y, '#ff4a3d', 20, 0.3);
       if (!m.dash.hit && heroAlive && d < m.r + h.r + 4) {
         m.dash.hit = true;
-        damageHero(35);
-        move(h, m.dash.vx * 0.15, m.dash.vy * 0.15, solidHero);
+        damageHero(35, true);
+        if (h.state !== 'dome') move(h, m.dash.vx * 0.15, m.dash.vy * 0.15, solidHero);
         shake(6);
       }
       if (m.dash.t <= 0) m.dash = null;
@@ -915,7 +1164,7 @@ function updateMobs(dt) {
       }
       if (tp.dmg > 0 && m.type !== 'cracheur' && d < h.r + m.r + (m.type === 'boss' ? 5 : 1.5) && m.cd <= 0) {
         m.cd = tp.atkCd; m.lunge = 0.15;
-        damageHero(tp.dmg);
+        damageHero(tp.dmg, m.type === 'boss');
         if (m.type === 'boss') { S.fx.push({ kind: 'ring', x: m.x, y: m.y, r: 4, max: 22, life: 0.25, t: 0.25, c: '#eadbc8' }); shake(3); sfx('boom'); }
       }
     } else if (sw && sw.order === 'hold' && sw.field) {
@@ -937,7 +1186,9 @@ function updateMobs(dt) {
     else if (chase) m.face = dx > 0 ? 1 : -1;
     if (vx || vy) m.anim += dt * (2 + m.speed / 8);
     m.kx *= Math.exp(-8 * dt); m.ky *= Math.exp(-8 * dt);
+    const ox = m.x, oy = m.y;
     move(m, (vx + m.kx) * dt, (vy + m.ky) * dt, solidMob);
+    m.vx = (m.x - ox) / dt; m.vy = (m.y - oy) / dt;
     buckets[bucketIndex(m.x, m.y)].push(m);
   }
 
@@ -960,8 +1211,16 @@ function updateMobs(dt) {
       }
     }
   }
+  // le dôme de force repousse la horde (mais pas le boss)
+  if (!h.dead && h.state === 'dome') {
+    for (const m of S.mobs) {
+      if (m.dead || m.type === 'boss') continue;
+      const ddx = m.x - h.x, ddy = m.y - h.y, dd = Math.hypot(ddx, ddy) || 0.01;
+      if (dd < DOME.r + m.r) move(m, ddx / dd * (DOME.r + m.r - dd), ddy / dd * (DOME.r + m.r - dd), solidMob);
+    }
+  }
   // le slayer fend la foule, mais un mastodonte le bloque
-  if (!h.dead && !h.dash) {
+  else if (!h.dead && !h.dash) {
     for (const m of S.mobs) {
       if (m.dead || Math.abs(m.x - h.x) > 16 || Math.abs(m.y - h.y) > 16) continue;
       const ddx = m.x - h.x, ddy = m.y - h.y, dd = Math.hypot(ddx, ddy) || 0.01;
@@ -1006,7 +1265,7 @@ function updateBullets(dt) {
       b.x += b.vx * dt / steps; b.y += b.vy * dt / steps;
       const tx = Math.floor(b.x / T), ty = Math.floor(b.y / T);
       if (b.kind === 'spit') {
-        if (!h.dead && Math.hypot(h.x - b.x, h.y - 4 - b.y) < h.r + 2) { damageHero(b.dmg); b.life = 0; hooks.stampBlood(b.x, b.y, 3); }
+        if (!h.dead && Math.hypot(h.x - b.x, h.y - 4 - b.y) < h.r + 2) { damageHero(b.dmg, false); b.life = 0; hooks.stampBlood(b.x, b.y, 3); }
         else if (solidShot(tx, ty)) { b.life = 0; hooks.stampBlood(b.x, b.y, 2); }
         continue;
       }

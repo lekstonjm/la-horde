@@ -1,7 +1,7 @@
 // =====================================================================
 //  Rendu : niveau, entités, effets, minicarte.
 // =====================================================================
-import { T, VW, VH, PORTAL, TYPES, RITUAL } from './config.js';
+import { T, VW, VH, PORTAL, TYPES, RITUAL, DOME } from './config.js';
 import { GIB_SPRITES } from './gore.js';
 import { G } from './state.js';
 import { PAL, SPRITES, spriteSize } from './sprites.js';
@@ -473,6 +473,27 @@ export function render() {
     }
   }
 
+  // zones marquées par le slayer (patterns de l'arène)
+  for (const w of S.warns) {
+    const k = 1 - w.t / w.life;
+    const blink = Math.floor(t * (6 + k * 14)) % 2;
+    if (w.kind === 'circle') {
+      ctx.globalAlpha = 0.15 + k * 0.3;
+      ctx.fillStyle = '#c8161e';
+      ctx.beginPath(); ctx.ellipse(w.x, w.y, w.r, w.r * 0.75, 0, 0, 6.29); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = blink ? '#ff4a3d' : '#ffb347';
+      ctx.beginPath(); ctx.ellipse(w.x, w.y, w.r * k, w.r * 0.75 * k, 0, 0, 6.29); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(w.x, w.y, w.r, w.r * 0.75, 0, 0, 6.29); ctx.stroke();
+    } else if (w.kind === 'line') {
+      ctx.save(); ctx.translate(w.x, w.y); ctx.rotate(w.a);
+      ctx.globalAlpha = 0.2 + k * 0.35; ctx.fillStyle = '#c8161e'; ctx.fillRect(0, -w.w / 2, w.len, w.w);
+      ctx.globalAlpha = 1; ctx.fillStyle = blink ? '#ff4a3d' : '#ffb347';
+      ctx.fillRect(0, -w.w / 2, w.len * k, 1); ctx.fillRect(0, w.w / 2 - 1, w.len * k, 1);
+      ctx.restore();
+    }
+  }
+
   // gore : gouttes en vol et morceaux (ombre au sol + objet en hauteur)
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   for (const g of S.gibs) if (g.z > 0.5 && inView(g.x, g.y, 5)) ctx.fillRect(Math.round(g.x) - 1, Math.round(g.y), 2, 1);
@@ -552,7 +573,29 @@ function drawHero(h) {
     const mx = Math.round(h.x + Math.cos(h.aim) * 9), my = Math.round(h.y - 5 + Math.sin(h.aim) * 9);
     ctx.fillRect(mx - 1, my - 1, 3, 3);
   }
-  bar(h.x - 8, h.y - 16, 16, h.hp / h.maxHp, '#ffb347');
+  bar(h.x - 8, h.y - 16, 16, h.hp / h.maxHp, h.state === 'fight' ? '#ffb347' : '#8fb0dc');
+  const t = G.S.t;
+  if (h.state === 'retreat' && Math.floor(t * 6) % 2) drawText(ctx, 'EPUISE', Math.round(h.x) - 11, Math.round(h.y) - 24, '#ffb347');
+  if (h.state === 'dome') {
+    // dôme de force : hexagones techno qui scintillent
+    const R = DOME.r, cy = h.y - 4;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.18 + Math.sin(t * 8) * 0.05;
+    ctx.fillStyle = '#3f5f96';
+    ctx.beginPath(); ctx.ellipse(h.x, cy, R, R * 0.85, 0, 0, 6.29); ctx.fill();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = Math.floor(t * 10) % 2 ? '#8fb0dc' : '#e4ebf5';
+    ctx.beginPath(); ctx.ellipse(h.x, cy, R, R * 0.85, 0, 0, 6.29); ctx.stroke();
+    ctx.fillStyle = '#e4ebf5';
+    for (let i = 0; i < 10; i++) {
+      const a = t * 1.5 + i * 0.628;
+      const yy = Math.sin(i * 1.7 + t * 2) * 0.8;
+      ctx.fillRect(Math.round(h.x + Math.cos(a) * R * 0.95), Math.round(cy + Math.sin(a) * R * 0.85 * (0.4 + yy * 0.5)), 1, 1);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (G.S.arena && Math.floor(t * 3) % 2) drawText(ctx, 'FRAPPE', Math.round(h.x) - 11, Math.round(cy - R - 8), '#ff4a3d');
+  }
 }
 
 function drawOffscreenArrow(e, color) {

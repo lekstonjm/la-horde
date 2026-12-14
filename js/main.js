@@ -1,6 +1,6 @@
 // Point d'entrée : branche la logique, le rendu et l'interface, puis lance la boucle.
 import { G } from './state.js';
-import { update, hooks, startLevel, placePortal, loadPortal, orderMove, orderAttack, selectAll, convertHuman, skipArrival } from './game.js';
+import { update, hooks, startLevel, placePortal, loadPortal, orderMove, orderAttack, selectAll, convertHuman, skipArrival, summonBoss } from './game.js';
 import { buildSprites, render, stampBlood, stampCorpse, splat, bakeGib, followCam, mkCanvas } from './render.js';
 import { goreHooks, buildGibSprites } from './gore.js';
 import { buildCards, refreshHUD, toast, showOver, showTitle, onLevelLoaded, panKeys, resize } from './ui.js';
@@ -38,6 +38,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.ser
 
 // Accès de débogage et de test automatisé
 window.__horde = {
-  G, startLevel, placePortal, loadPortal, orderMove, orderAttack, selectAll, convertHuman, skipArrival,
+  G, startLevel, placePortal, loadPortal, orderMove, orderAttack, selectAll, convertHuman, skipArrival, summonBoss,
   sim(seconds) { for (let i = 0; i < seconds * 60; i++) update(STEP); },
 };

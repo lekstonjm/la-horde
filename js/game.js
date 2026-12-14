@@ -1,688 +1,687 @@
-import { PAL, SPRITES, spriteSize } from './sprites.js';
-import { initAudio, sfx, toggleMute } from './audio.js';
-
 // =====================================================================
-//  Réglages (tout l'équilibrage est ici)
+//  Logique du jeu : le slayer, la horde, les humains, le rituel, le boss.
 // =====================================================================
-const W = 320, H = 180, T = 10, GW = 32, GH = 18;
-const CAGE = { x0: 13, y0: 6, x1: 18, y1: 11 }; // en tuiles, murs compris
-const HERO_SPAWN = { x: 160, y: 90 };
+import {
+  T, HERO_LIVES, ARRIVAL_TIME, RESPAWN_TIME, UNLOCK_EVERY, FISSURE_MAX, FISSURE_REGEN, MAX_PORTALS,
+  PORTAL, RITUAL, CONVERT_TIME, AGGRO, DISENGAGE, DEMONS, TYPES, BOSS_SKILLS, HERO, xpNeed, WEAPONS,
+} from './config.js';
+import { G } from './state.js';
+import { LEVELS, WALL, FURN, EXIT } from './levels.js';
+import {
+  prepareLevel, tileAt, doorAt, solidHero, solidMob, solidShot, collides, move, lineOfSight,
+  bfs, heroPathField, flowStep,
+} from './map.js';
+import { sfx } from './audio.js';
 
-const WIN_KILLS = 5;     // le joueur gagne s'il tue le héros 5 fois
-const LOSE_LEVEL = 12;   // le joueur perd si le héros atteint ce niveau
-const PREP_FIRST = 25;   // secondes de préparation au début
-const PREP_NEXT = 12;    // secondes de préparation après chaque mort du héros
-const UNLOCK_EVERY = 75; // une nouvelle bestiole toutes les X secondes d'action
-
-const MAX_PORTALS = 4;
-const FISSURE_MAX = 3;      // charges pour ouvrir un portail
-const FISSURE_REGEN = 10;   // secondes pour regagner une charge
-const PORTAL = { hp: 150, life: 35, r: 6, spawnEvery: 0.35, xp: 10, minHeroDist: 45, minGap: 18 };
-
-const TYPES = {
-  walker:  { name: 'Marcheur', hp: 22,  speed: 12, dmg: 4,  atkCd: 1.0, r: 3.5, regen: 1.6,  cap: 40, start: 20, batch: 8, xp: 1, mass: 1, desc: 'Lent, pas cher, en masse.' },
-  runner:  { name: 'Coureur',  hp: 9,   speed: 30, dmg: 3,  atkCd: 0.6, r: 3,   regen: 0.8,  cap: 24, start: 8,  batch: 6, xp: 1, mass: 0.7, desc: 'Rapide et fragile.' },
-  bomber:  { name: 'Bombeur',  hp: 14,  speed: 15, dmg: 0,  atkCd: 1.0, r: 4,   regen: 0.25, cap: 8,  start: 3,  batch: 2, xp: 2, mass: 1.2, boom: { dmg: 28, r: 20 }, desc: 'Explose au contact. Copains compris.' },
-  tank:    { name: 'Tank',     hp: 180, speed: 7,  dmg: 12, atkCd: 1.6, r: 6,   regen: 0.08, cap: 4,  start: 1,  batch: 1, xp: 8, mass: 6, desc: 'Un mur de chair qui encaisse.' },
-  spitter: { name: 'Cracheur', hp: 14,  speed: 11, dmg: 5,  atkCd: 1.8, r: 3.5, regen: 0.35, cap: 12, start: 4,  batch: 3, xp: 2, mass: 1, range: 55, desc: 'Crache de l\'acide à distance.' },
+// Liens vers l'interface et le rendu (branchés par main.js)
+export const hooks = {
+  toast: () => {}, onLevelEnd: () => {}, onCardsChange: () => {},
+  stampBlood: () => {}, stampCorpse: () => {}, onLevelLoaded: () => {},
 };
-const ORDER = ['walker', 'runner', 'bomber', 'tank', 'spitter'];
 
-const SKILLS = {
-  fireball: { name: 'Boule de feu', cd: 3.2 },
-  whirl:    { name: 'Tourbillon', cd: 5 },
-  chain:    { name: 'Chaîne d\'éclairs', cd: 3.5 },
-  nova:     { name: 'Nova sacrée', cd: 10 },
-  dash:     { name: 'Charge', cd: 6 },
-};
-const SKILL_LEVELS = [2, 3, 4, 6, 8, 10];
-const xpNeed = (lvl) => 15 + lvl * 15;
-
-// =====================================================================
-//  Canvas & rendu de base
-// =====================================================================
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-canvas.width = W; canvas.height = H;
-ctx.imageSmoothingEnabled = false;
-
-const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; };
-
-// Rasterise les sprites (normal, miroir, blanc pour le flash d'impact).
-const SPR = {};
-function buildSprites() {
-  for (const [key, frames] of Object.entries(SPRITES)) {
-    const { w, h } = spriteSize(frames);
-    SPR[key] = { w, h, right: [], left: [], flash: [], dark: [] };
-    for (const f of frames) {
-      const [c, x] = mkCanvas(w, h);
-      const [fl, fx] = mkCanvas(w, h);
-      const [dk, dx] = mkCanvas(w, h);
-      f.forEach((line, y) => {
-        for (let i = 0; i < line.length; i++) {
-          const ch = line[i];
-          if (ch === '.') continue;
-          x.fillStyle = PAL[ch]; x.fillRect(i, y, 1, 1);
-          fx.fillStyle = ch === 'k' ? '#ffffff' : '#ffe8e0'; fx.fillRect(i, y, 1, 1);
-          dx.fillStyle = ch === 'k' ? '#0a0304' : '#2a070b'; dx.fillRect(i, y, 1, 1);
-        }
-      });
-      const [m, mx] = mkCanvas(w, h);
-      mx.translate(w, 0); mx.scale(-1, 1); mx.drawImage(c, 0, 0);
-      SPR[key].right.push(c); SPR[key].left.push(m); SPR[key].flash.push(fl); SPR[key].dark.push(dk);
-    }
-  }
-}
-
-// Mini police 3x5 pour les chiffres dans l'arène.
-const FONT = {
-  '0': '111101101101111', '1': '010110010010111', '2': '111001111100111', '3': '111001111001111',
-  '4': '101101111001001', '5': '111100111001111', '6': '111100111101111', '7': '111001001001001',
-  '8': '111101111101111', '9': '111101111001111', '+': '000010111010000', 'x': '000101010101000',
-  '-': '000000111000000',
-};
-function drawText(str, x, y, color) {
-  ctx.fillStyle = color;
-  for (let c = 0; c < str.length; c++) {
-    const g = FONT[str[c]];
-    if (!g) continue;
-    for (let i = 0; i < 15; i++) if (g[i] === '1') ctx.fillRect(x + c * 4 + (i % 3), y + ((i / 3) | 0), 1, 1);
-  }
-}
-
-// =====================================================================
-//  Carte
-// =====================================================================
-const FLOOR = 0, WALL = 1, DOOR = 2;
-const map = new Uint8Array(GW * GH);
-let doorsClosed = true;
-const doorTiles = [];
-
-function buildMap() {
-  map.fill(FLOOR);
-  for (let x = 0; x < GW; x++) { map[x] = WALL; map[(GH - 1) * GW + x] = WALL; }
-  for (let y = 0; y < GH; y++) { map[y * GW] = WALL; map[y * GW + GW - 1] = WALL; }
-  // La cage du héros
-  for (let x = CAGE.x0; x <= CAGE.x1; x++) { map[CAGE.y0 * GW + x] = WALL; map[CAGE.y1 * GW + x] = WALL; }
-  for (let y = CAGE.y0; y <= CAGE.y1; y++) { map[y * GW + CAGE.x0] = WALL; map[y * GW + CAGE.x1] = WALL; }
-  const doors = [[15, CAGE.y0], [16, CAGE.y0], [15, CAGE.y1], [16, CAGE.y1], [CAGE.x0, 8], [CAGE.x0, 9], [CAGE.x1, 8], [CAGE.x1, 9]];
-  doorTiles.length = 0;
-  for (const [x, y] of doors) { map[y * GW + x] = DOOR; doorTiles.push([x, y]); }
-  // Piliers et tombes (symétriques)
-  const blocks = [
-    [5, 4], [6, 4], [5, 5], [26, 4], [25, 4], [26, 5], [5, 13], [6, 13], [5, 12], [26, 13], [25, 13], [26, 12],
-    [10, 2], [11, 2], [20, 15], [21, 15], [9, 9], [22, 8], [15, 2], [16, 15],
-  ];
-  for (const [x, y] of blocks) map[y * GW + x] = WALL;
-}
-
-const inCage = (tx, ty) => tx >= CAGE.x0 && tx <= CAGE.x1 && ty >= CAGE.y0 && ty <= CAGE.y1;
-function solid(tx, ty) {
-  if (tx < 0 || ty < 0 || tx >= GW || ty >= GH) return true;
-  const v = map[ty * GW + tx];
-  return v === WALL || (v === DOOR && doorsClosed);
-}
-function collides(x, y, r) {
-  const x0 = Math.floor((x - r) / T), x1 = Math.floor((x + r) / T);
-  const y0 = Math.floor((y - r) / T), y1 = Math.floor((y + r) / T);
-  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-    if (!solid(tx, ty)) continue;
-    const cx = Math.max(tx * T, Math.min(x, tx * T + T));
-    const cy = Math.max(ty * T, Math.min(y, ty * T + T));
-    if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) return true;
-  }
-  return false;
-}
-function move(e, dx, dy) {
-  // Sous-pas pour ne pas traverser les murs à grande vitesse.
-  const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 3));
-  dx /= steps; dy /= steps;
-  for (let i = 0; i < steps; i++) {
-    e.x += dx; if (collides(e.x, e.y, e.r)) e.x -= dx;
-    e.y += dy; if (collides(e.x, e.y, e.r)) e.y -= dy;
-  }
-}
-
-// Champs de flux (BFS sur la grille) pour que la horde contourne les murs.
-const INF = 30000;
-const heroField = new Int16Array(GW * GH);
-const heroGoalField = new Int16Array(GW * GH);
-const bfsQ = new Int32Array(GW * GH);
-function bfs(field, sources) {
-  field.fill(INF);
-  let h = 0, t = 0;
-  for (const [sx, sy] of sources) { const i = sy * GW + sx; if (field[i] !== 0) { field[i] = 0; bfsQ[t++] = i; } }
-  while (h < t) {
-    const i = bfsQ[h++];
-    const x = i % GW, y = (i / GW) | 0, d = field[i] + 1;
-    const nb = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]];
-    for (const [nx, ny] of nb) {
-      if (solid(nx, ny)) continue;
-      const j = ny * GW + nx;
-      if (field[j] > d) { field[j] = d; bfsQ[t++] = j; }
-    }
-  }
-}
-function flowStep(field, x, y) {
-  const tx = Math.floor(x / T), ty = Math.floor(y / T);
-  let best = field[ty * GW + tx] ?? INF, bx = tx, by = ty;
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    if (!dx && !dy) continue;
-    const nx = tx + dx, ny = ty + dy;
-    if (solid(nx, ny)) continue;
-    if (dx && dy && (solid(tx + dx, ty) || solid(tx, ty + dy))) continue;
-    const v = field[ny * GW + nx];
-    if (v < best) { best = v; bx = nx; by = ny; }
-  }
-  if (bx === tx && by === ty) return null;
-  return { x: bx * T + T / 2, y: by * T + T / 2 };
-}
-function lineOfSight(x0, y0, x1, y1) {
-  const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 4);
-  for (let i = 1; i < n; i++) {
-    if (solid(Math.floor((x0 + (x1 - x0) * i / n) / T), Math.floor((y0 + (y1 - y0) * i / n) / T))) return false;
-  }
-  return true;
-}
-function updateHeroField() {
-  if (doorsClosed || S.hero.dead) bfs(heroField, doorTiles); // la horde s'agglutine aux portes
-  else bfs(heroField, [[Math.floor(S.hero.x / T), Math.floor(S.hero.y / T)]]);
-}
-
-// =====================================================================
-//  Calques pré-rendus : sol, décalques de sang, vignette
-// =====================================================================
-const [groundC, gctx] = mkCanvas(W, H);
-const [decalC, dctx] = mkCanvas(W, H);
-const [vignC, vctx] = mkCanvas(W, H);
-let rng = 1;
-const rand = () => { rng = (rng * 16807) % 2147483647; return (rng - 1) / 2147483646; };
-
-function renderGround() {
-  rng = 1337;
-  gctx.fillStyle = '#0c0405'; gctx.fillRect(0, 0, W, H);
-  for (let ty = 0; ty < GH; ty++) for (let tx = 0; tx < GW; tx++) {
-    const px = tx * T, py = ty * T;
-    if (map[ty * GW + tx] === WALL) continue;
-    // dalles irrégulières
-    gctx.fillStyle = (tx + ty) % 2 ? '#110607' : '#0e0506';
-    gctx.fillRect(px, py, T, T);
-    gctx.fillStyle = '#070203';
-    gctx.fillRect(px, py + T - 1, T, 1); gctx.fillRect(px + T - 1, py, 1, T);
-    for (let i = 0; i < 4; i++) {
-      gctx.fillStyle = rand() < 0.5 ? '#1a0709' : '#060203';
-      gctx.fillRect(px + ((rand() * T) | 0), py + ((rand() * T) | 0), 1, 1);
-    }
-    if (rand() < 0.08) { // fissures
-      gctx.fillStyle = '#050102';
-      let cx = px + 2 + rand() * 6, cy = py + 2 + rand() * 6;
-      for (let i = 0; i < 5; i++) { gctx.fillRect(cx | 0, cy | 0, 1, 1); cx += rand() * 2 - 0.5; cy += rand() * 2 - 1; }
-    }
-    if (rand() < 0.04) { // vieilles taches de sang
-      gctx.fillStyle = '#2a070a';
-      for (let i = 0; i < 6; i++) gctx.fillRect(px + 2 + rand() * 6, py + 2 + rand() * 6, 1 + (rand() * 2 | 0), 1);
-    }
-  }
-  // murs
-  for (let ty = 0; ty < GH; ty++) for (let tx = 0; tx < GW; tx++) {
-    if (map[ty * GW + tx] !== WALL) continue;
-    const px = tx * T, py = ty * T;
-    const cage = inCage(tx, ty);
-    gctx.fillStyle = '#000'; gctx.fillRect(px, py, T, T);
-    gctx.fillStyle = cage ? '#3a1418' : '#2a0f12'; gctx.fillRect(px, py, T, T - 2);
-    gctx.fillStyle = cage ? '#6a2228' : '#4a171c'; gctx.fillRect(px, py, T, 2);
-    gctx.fillStyle = '#0a0304'; gctx.fillRect(px + 4, py + 2, 1, 3); gctx.fillRect(px, py + 5, T, 1); gctx.fillRect(px + 7, py + 6, 1, 2);
-    if (!solidWallBelow(tx, ty)) { gctx.fillStyle = 'rgba(0,0,0,0.5)'; gctx.fillRect(px, py + T, T, 2); }
-  }
-  // vignette
-  const g = vctx.createRadialGradient(W / 2, H / 2, 60, W / 2, H / 2, 200);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.75)');
-  vctx.fillStyle = g; vctx.fillRect(0, 0, W, H);
-}
-const solidWallBelow = (tx, ty) => ty + 1 >= GH || map[(ty + 1) * GW + tx] === WALL;
-
-function stampBlood(x, y, n = 1, big = false) {
-  for (let i = 0; i < n; i++) {
-    dctx.fillStyle = Math.random() < 0.6 ? 'rgba(90,8,14,0.85)' : 'rgba(140,14,22,0.8)';
-    const s = big ? 1 + (Math.random() * 2 | 0) : 1;
-    dctx.fillRect((x + (Math.random() - 0.5) * (big ? 10 : 3)) | 0, (y + (Math.random() - 0.5) * (big ? 8 : 3)) | 0, s, s);
-  }
-}
-function stampCorpse(z) {
-  const s = SPR[z.type];
-  dctx.globalAlpha = 0.55;
-  dctx.drawImage(s.dark[0], (z.x - s.w / 2) | 0, (z.y - s.h / 2 + 2) | 0);
-  dctx.globalAlpha = 1;
-}
-
-// =====================================================================
-//  État du jeu
-// =====================================================================
-let S = null;
 let nextId = 1;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function makeHero() {
-  return {
-    x: HERO_SPAWN.x, y: HERO_SPAWN.y, r: 4, hp: 100, maxHp: 100, level: 1, xp: 0, dmg: 6, speed: 28,
-    atkCd: 0.55, atkT: 0, regen: 1, skills: {}, cds: {}, face: 1, anim: 0, flash: 0,
-    mode: 'idle', target: null, retarget: 0, dash: null, pace: 0, slashT: 0, slashA: 0,
-    fleeT: 0, potionT: 15, dead: false, moving: false,
+// =====================================================================
+//  Création d'une partie
+// =====================================================================
+export function startLevel(index) {
+  const def = LEVELS[index];
+  G.levelIndex = index;
+  const L = def.build();
+  prepareLevel(L);
+  G.L = L;
+  const S = {
+    t: 0, phase: 'arrival', arrivalT: ARRIVAL_TIME,
+    mobs: [], humans: [], portals: [], bullets: [], parts: [], fx: [], texts: [], pickups: [],
+    swarms: new Map(), selected: new Set(),
+    stock: {}, unlocked: 1, unlockT: UNLOCK_EVERY, fissures: FISSURE_MAX, fissureT: 0,
+    pentacle: { x: L.pentacle.x, y: L.pentacle.y, r: RITUAL.r, souls: 0, hp: RITUAL.hp, maxHp: RITUAL.hp, destroyed: false, summoned: false, flash: 0, anim: 0 },
+    boss: null, exitOpen: false, lives: HERO_LIVES, kills: 0,
+    stats: { sent: 0, slain: 0, converted: 0, portalsBroken: 0, doorsBroken: 0 },
+    over: null, paused: false, shake: 0,
+    heroField: new Int16Array(L.w * L.h), heroFieldT: 0,
+    pathField: new Float64Array(L.w * L.h), pathT: 0, pathGoal: null,
+    hero: makeHero(L.start),
   };
-}
-
-function newGame() {
-  buildMap();
-  doorsClosed = true;
-  dctx.clearRect(0, 0, W, H);
-  S = {
-    t: 0, phase: 'prep', prepT: PREP_FIRST, unlockT: UNLOCK_EVERY, unlocked: 1,
-    stock: {}, fissures: FISSURE_MAX, fissureT: 0, selected: 'walker',
-    zombies: [], portals: [], projs: [], parts: [], fx: [], texts: [],
-    kills: 0, sent: 0, slain: 0, portalsBroken: 0, shake: 0, over: null, paused: false,
-    fieldT: 0, hero: makeHero(),
-  };
-  for (const k of ORDER) S.stock[k] = TYPES[k].start;
+  G.S = S;
+  for (const k of DEMONS) S.stock[k] = TYPES[k].start;
+  for (const h of L.humans) {
+    S.humans.push({ id: nextId++, x: h.x, y: h.y, r: 3, kind: h.kind, homeX: h.x, homeY: h.y, tx: h.x, ty: h.y, wanderT: Math.random() * 3, state: 'idle', convT: 0, face: 1, anim: Math.random() * 2, fleeT: 0 });
+  }
+  for (const m of L.medkits) S.pickups.push({ x: m.x, y: m.y, kind: 'medkit', heal: 50 });
+  G.ui.mode = 'orders';
+  G.ui.portalType = 'rampant';
+  G.cam.x = S.hero.x - 120; G.cam.y = S.hero.y - 108;
   updateHeroField();
-  buildCards();
-  refreshPrepUI();
+  hooks.onLevelLoaded();
+  hooks.onCardsChange();
 }
 
+function makeHero(start) {
+  return {
+    x: start.x, y: start.y, r: 4.5, hp: HERO.hp, maxHp: HERO.hp, level: 1, xp: 0, speed: HERO.speed,
+    dead: false, respawnT: 0, face: 1, anim: 0, flash: 0, invuln: 0, cds: {}, aim: 0, muzzle: 0,
+    target: null, targetT: 0, breach: null, dash: null, moving: false, checkpoint: { x: start.x, y: start.y },
+  };
+}
+
+const hasWeapon = (k) => G.S.hero.level >= WEAPONS[k].level;
+
 // =====================================================================
-//  Portails
+//  Commandes du joueur
 // =====================================================================
-function canPlacePortal(x, y) {
+export function canPlacePortal(x, y) {
+  const S = G.S, L = G.L;
   const tx = Math.floor(x / T), ty = Math.floor(y / T);
-  if (tx <= 0 || ty <= 0 || tx >= GW - 1 || ty >= GH - 1) return 'Hors de l\'arène';
-  if (inCage(tx, ty)) return 'Pas dans la cage du héros';
-  if (collides(x, y, PORTAL.r - 1)) return 'Il y a un mur';
+  if (tx <= 0 || ty <= 0 || tx >= L.w - 1 || ty >= L.h - 1) return 'Hors du niveau';
+  if (collides(x, y, PORTAL.r - 1, solidHero)) return 'Il y a un obstacle';
   if (S.portals.length >= MAX_PORTALS) return `Maximum ${MAX_PORTALS} portails`;
-  if (Math.hypot(x - S.hero.x, y - S.hero.y) < PORTAL.minHeroDist) return 'Trop près du héros';
-  for (const p of S.portals) if (Math.hypot(x - p.x, y - p.y) < PORTAL.minGap) return 'Trop près d\'un autre portail';
+  if (!S.hero.dead && dist({ x, y }, S.hero) < PORTAL.minHeroDist) return 'Trop près du slayer';
+  if (!S.hero.dead && dist({ x, y }, S.hero) < 160 && lineOfSight(S.hero.x, S.hero.y, x, y)) return 'Le slayer voit cet endroit';
+  if (dist({ x, y }, S.pentacle) < S.pentacle.r + 12) return 'Pas sur le grand pentacle';
+  for (const p of S.portals) if (dist({ x, y }, p) < PORTAL.minGap) return "Trop près d'un autre portail";
   if (S.fissures < 1) return 'Plus de fissures (attends)';
   return null;
 }
 
-function placePortal(x, y) {
+export function placePortal(x, y) {
+  const S = G.S;
   const err = canPlacePortal(x, y);
-  if (err) { toast(err, 'warn'); sfx('deny'); return null; }
+  if (err) { hooks.toast(err, 'warn'); sfx('deny'); return null; }
   S.fissures -= 1;
-  const p = { id: nextId++, x, y, r: PORTAL.r, hp: PORTAL.hp, maxHp: PORTAL.hp, life: PORTAL.life, queue: [], spawnT: 0.6, anim: 0, flash: 0 };
+  const sw = newSwarm('attack');
+  const p = { id: nextId++, x, y, r: PORTAL.r, hp: PORTAL.hp, maxHp: PORTAL.hp, life: PORTAL.life, queue: [], spawnT: 0.6, anim: 0, flash: 0, swarm: sw.id };
+  sw.portal = p.id;
   S.portals.push(p);
   for (let i = 0; i < 20; i++) part(x, y, '#ff4a3d', 40, 0.6);
   sfx('portal');
   return p;
 }
 
-function loadPortal(p, type) {
+export function loadPortal(p, type) {
+  const S = G.S;
   const n = Math.min(TYPES[type].batch, Math.floor(S.stock[type]));
-  if (n <= 0) { toast(`Plus de ${TYPES[type].name.toLowerCase()}s en réserve`, 'warn'); sfx('deny'); return; }
+  if (n <= 0) { hooks.toast(`Plus de ${TYPES[type].name.toLowerCase()}s en réserve`, 'warn'); sfx('deny'); return; }
   S.stock[type] -= n;
   for (let i = 0; i < n; i++) p.queue.push(type);
-  S.texts.push({ x: p.x, y: p.y - 10, s: '+' + n, life: 0.8, c: '#ff4a3d' });
+  S.texts.push({ x: p.x, y: p.y - 12, s: '+' + n, life: 0.8, c: '#ff4a3d' });
   sfx('load');
 }
 
-function destroyPortal(p, byHero) {
-  const i = S.portals.indexOf(p);
-  if (i < 0) return;
-  S.portals.splice(i, 1);
-  if (byHero) {
-    S.portalsBroken++;
-    gainXp(PORTAL.xp);
-    S.texts.push({ x: p.x, y: p.y - 8, s: '+' + PORTAL.xp, life: 1.2, c: '#eadbc8' });
-    toast('Le héros a brisé un portail !', 'bad');
-    sfx('break');
-    shake(4);
-  } else sfx('collapse');
-  for (let k = 0; k < 40; k++) part(p.x, p.y, k % 3 ? '#c8161e' : '#050203', 70, 0.8);
-  S.fx.push({ kind: 'ring', x: p.x, y: p.y, r: 2, max: 18, life: 0.4, t: 0.4, c: '#ff4a3d' });
+export function portalAt(x, y) {
+  let best = null, bd = 12;
+  for (const p of G.S.portals) { const d = dist(p, { x, y }); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+export function humanAt(x, y) {
+  let best = null, bd = 9;
+  for (const h of G.S.humans) { if (h.state === 'converting') continue; const d = Math.hypot(h.x - x, h.y - 3 - y); if (d < bd) { bd = d; best = h; } }
+  return best;
+}
+export function mobAt(x, y) {
+  let best = null, bd = 9;
+  for (const m of G.S.mobs) {
+    if (m.dead) continue;
+    const d = Math.hypot(m.x - x, m.y - (m.type === 'boss' ? 9 : 3) - y) - (m.type === 'boss' ? 6 : 0);
+    if (d < bd) { bd = d; best = m; }
+  }
+  return best;
+}
+
+export function convertHuman(h) {
+  if (h.state === 'converting') return;
+  h.state = 'converting'; h.convT = CONVERT_TIME;
+  sfx('convert');
+}
+
+function newSwarm(order, x = 0, y = 0) {
+  const sw = { id: nextId++, order, tx: x, ty: y, field: null, portal: null };
+  G.S.swarms.set(sw.id, sw);
+  if (order === 'hold') setSwarmTarget(sw, x, y);
+  return sw;
+}
+function setSwarmTarget(sw, x, y) {
+  const L = G.L;
+  sw.tx = x; sw.ty = y;
+  if (!sw.field) sw.field = new Int16Array(L.w * L.h);
+  bfs(sw.field, [[Math.floor(x / T), Math.floor(y / T)]], solidMob);
+}
+
+export function selectSwarmOf(m, additive = false) {
+  const S = G.S;
+  if (!additive) S.selected.clear();
+  for (const o of S.mobs) if (!o.dead && o.swarm === m.swarm) S.selected.add(o);
+  sfx('select');
+}
+export function selectInRect(x0, y0, x1, y1, additive = false) {
+  const S = G.S;
+  if (!additive) S.selected.clear();
+  const ax = Math.min(x0, x1), bx = Math.max(x0, x1), ay = Math.min(y0, y1), by = Math.max(y0, y1);
+  for (const m of S.mobs) if (!m.dead && m.x >= ax && m.x <= bx && m.y >= ay && m.y <= by) S.selected.add(m);
+  if (S.selected.size) sfx('select');
+}
+export function selectAll() {
+  const S = G.S;
+  S.selected.clear();
+  for (const m of S.mobs) if (!m.dead && m.type !== 'boss') S.selected.add(m);
+  if (S.selected.size) sfx('select');
+}
+export function deselect() { G.S.selected.clear(); }
+
+// Une sélection répartie sur plusieurs essaims devient un seul essaim.
+function swarmForSelection() {
+  const S = G.S;
+  const sel = [...S.selected].filter((m) => !m.dead);
+  if (!sel.length) return null;
+  const ids = new Set(sel.map((m) => m.swarm));
+  if (ids.size === 1) {
+    const id = [...ids][0];
+    const total = S.mobs.filter((m) => !m.dead && m.swarm === id).length;
+    const sw = S.swarms.get(id);
+    if (sw && total === sel.length && !sw.portal) return sw;
+  }
+  const sw = newSwarm('attack');
+  for (const m of sel) { m.swarm = sw.id; m.engaged = false; }
+  return sw;
+}
+
+export function orderMove(x, y) {
+  if (collides(x, y, 2, solidMob)) { sfx('deny'); return; }
+  const sw = swarmForSelection();
+  if (!sw) return;
+  sw.order = 'hold';
+  setSwarmTarget(sw, x, y);
+  for (const m of G.S.mobs) if (m.swarm === sw.id) m.engaged = false;
+  G.S.fx.push({ kind: 'flag', x, y, life: 0.6, t: 0.6 });
+  sfx('order');
+}
+export function orderAttack() {
+  const sw = swarmForSelection();
+  if (!sw) return;
+  sw.order = 'attack';
+  sfx('order');
+}
+export function orderHold() {
+  const sel = [...G.S.selected].filter((m) => !m.dead);
+  if (!sel.length) return;
+  let cx = 0, cy = 0;
+  for (const m of sel) { cx += m.x; cy += m.y; }
+  cx /= sel.length; cy /= sel.length;
+  // le centre peut tomber dans un mur : on prend le membre le plus proche
+  let best = sel[0];
+  for (const m of sel) if (Math.hypot(m.x - cx, m.y - cy) < Math.hypot(best.x - cx, best.y - cy)) best = m;
+  const sw = swarmForSelection();
+  sw.order = 'hold';
+  setSwarmTarget(sw, best.x, best.y);
+  for (const m of G.S.mobs) if (m.swarm === sw.id) m.engaged = false;
+  sfx('order');
+}
+export function splitSelection() {
+  const S = G.S;
+  const sel = [...S.selected].filter((m) => !m.dead && m.type !== 'boss');
+  if (sel.length < 2) { hooks.toast('Sélectionne au moins 2 démons', 'warn'); return; }
+  let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+  for (const m of sel) { minx = Math.min(minx, m.x); maxx = Math.max(maxx, m.x); miny = Math.min(miny, m.y); maxy = Math.max(maxy, m.y); }
+  const byX = maxx - minx >= maxy - miny;
+  sel.sort((a, b) => (byX ? a.x - b.x : a.y - b.y));
+  const cut = Math.ceil(sel.length / 2);
+  const grpA = sel.slice(0, cut), grpB = sel.slice(cut);
+  const old = S.swarms.get(sel[0].swarm);
+  const order = old ? old.order : 'attack';
+  for (const grp of [grpA, grpB]) {
+    const c = grp[Math.floor(grp.length / 2)];
+    const sw = newSwarm(order, c.x, c.y);
+    for (const m of grp) { m.swarm = sw.id; m.engaged = false; }
+  }
+  S.selected = new Set(grpA);
+  hooks.toast(`Essaim divisé : ${grpA.length} + ${grpB.length}`, '');
+  sfx('order');
+}
+
+// =====================================================================
+//  Boss contrôlé par le joueur
+// =====================================================================
+export function bossSkill(k) {
+  const S = G.S, b = S.boss, h = S.hero;
+  if (!b || b.dead) return;
+  if ((b.cds[k] || 0) > 0) { sfx('deny'); return; }
+  if (k === 'charge') {
+    if (h.dead || dist(b, h) > 130) { hooks.toast('Le slayer est trop loin pour charger', 'warn'); sfx('deny'); return; }
+    const a = Math.atan2(h.y - b.y, h.x - b.x);
+    b.dash = { vx: Math.cos(a) * 200, vy: Math.sin(a) * 200, t: 0.55, hit: false };
+    sfx('roar'); shake(3);
+  } else if (k === 'invocation') {
+    const sw = newSwarm('attack');
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const x = b.x + Math.cos(a) * 14, y = b.y + Math.sin(a) * 14;
+      if (!collides(x, y, 3.5, solidMob)) spawnMob('rampant', x, y, sw.id);
+    }
+    S.fx.push({ kind: 'ring', x: b.x, y: b.y, r: 4, max: 30, life: 0.5, t: 0.5, c: '#ff4a3d' });
+    sfx('portal');
+  }
+  b.cds[k] = BOSS_SKILLS[k].cd;
+}
+
+function summonBoss() {
+  const S = G.S, P = S.pentacle, L = G.L;
+  P.summoned = true;
+  const sw = newSwarm('hold', P.x, P.y);
+  const b = spawnMob('boss', P.x, P.y, sw.id);
+  b.cds = { charge: 2, invocation: 4 };
+  b.dash = null;
+  S.boss = b;
+  S.stats.sent--;
+  sfx('ritual'); setTimeout(() => sfx('roar'), 600);
+  shake(10);
+  for (let i = 0; i < 80; i++) part(P.x, P.y, i % 3 ? '#ff4a3d' : '#eadbc8', 120, 1);
+  S.fx.push({ kind: 'ring', x: P.x, y: P.y, r: 4, max: 80, life: 0.8, t: 0.8, c: '#ff4a3d' });
+  hooks.toast(`${L.boss.name} S'ÉVEILLE ! Tu le contrôles.`, 'good');
+  S.selected = new Set([b]);
+  S.pathT = 0;
+  hooks.onCardsChange();
+}
+
+// =====================================================================
+//  Entités
+// =====================================================================
+function spawnMob(type, x, y, swarmId) {
+  const tp = TYPES[type];
+  const m = {
+    id: nextId++, type, x, y, r: tp.r, hp: tp.hp, maxHp: tp.hp, swarm: swarmId, cd: 0.5, flash: 0, face: 1,
+    anim: Math.random() * 2, kx: 0, ky: 0, fuse: -1, lunge: 0, engaged: false, los: false, losT: Math.random() * 0.3,
+    flank: Math.random() * 6.28, ox: Math.random() * 2 - 1, oy: Math.random() * 2 - 1,
+  };
+  m.speed = tp.speed * (type === 'boss' ? 1 : 0.85 + Math.random() * 0.3);
+  G.S.mobs.push(m);
+  G.S.stats.sent++;
+  return m;
+}
+
+function damageMob(m, d, kx = 0, ky = 0, fromHero = true) {
+  if (m.dead) return;
+  m.hp -= d; m.flash = 0.08;
+  const mass = TYPES[m.type].mass;
+  m.kx += kx / mass; m.ky += ky / mass;
+  if (Math.random() < 0.5) part(m.x, m.y - 3, '#c8161e', 30, 0.35, true);
+  sfx('hit');
+  if (m.hp <= 0) killMob(m, fromHero);
+}
+
+function killMob(m, fromHero) {
+  const S = G.S;
+  m.dead = true;
+  S.selected.delete(m);
+  S.stats.slain++;
+  if (fromHero) gainXp(TYPES[m.type].xp);
+  hooks.stampCorpse(m);
+  hooks.stampBlood(m.x, m.y, 8, true);
+  for (let i = 0; i < 8; i++) part(m.x, m.y - 3, i % 2 ? '#7d0f16' : '#c8161e', 50, 0.5, true);
+  sfx('kill');
+  if (m.type === 'kamikaze') explode(m.x, m.y, TYPES.kamikaze.boom, false);
+  if (m.type === 'boss') bossDied(m);
+}
+
+function bossDied(b) {
+  const S = G.S;
+  S.boss = null;
+  shake(12); sfx('heroDie');
+  for (let i = 0; i < 100; i++) part(b.x, b.y, i % 3 ? '#ff4a3d' : '#98a4b8', 140, 1.2, true);
+  hooks.toast(`${G.L.boss.name} EST TERRASSÉ. Le pentacle se brise.`, 'bad');
+  shatterPentacle();
+  hooks.onCardsChange();
+}
+
+function shatterPentacle() {
+  const S = G.S, P = S.pentacle;
+  if (P.destroyed) return;
+  P.destroyed = true;
+  S.exitOpen = true;
+  S.pathT = 0;
+  for (let i = 0; i < 60; i++) part(P.x, P.y, i % 2 ? '#ff4a3d' : '#050203', 100, 0.9);
+  S.fx.push({ kind: 'ring', x: P.x, y: P.y, r: 4, max: 60, life: 0.6, t: 0.6, c: '#eadbc8' });
+  sfx('break'); shake(8);
+  hooks.toast('La sortie des urgences est ouverte !', 'bad');
+}
+
+// Explosion : blesse tout le monde, humains et démons compris.
+function explode(x, y, boom, fromHero) {
+  const S = G.S, h = S.hero;
+  sfx('boom'); shake(fromHero ? 3 : 5);
+  S.fx.push({ kind: 'boom', x, y, r: 2, max: boom.r ?? boom.aoe, life: 0.35, t: 0.35 });
+  for (let i = 0; i < 30; i++) part(x, y, i % 3 ? '#ff4a3d' : '#ffb347', 90, 0.5);
+  hooks.stampBlood(x, y, 12, true);
+  const R = boom.r ?? boom.aoe;
+  if (!fromHero && !h.dead && !h.dash && dist(h, { x, y }) < R + h.r) damageHero(boom.dmg);
+  for (const m of S.mobs) {
+    if (m.dead) continue;
+    const d = dist(m, { x, y });
+    if (d < R + m.r) damageMob(m, fromHero ? boom.dmg : boom.dmg * 0.6, (m.x - x) / (d || 1) * 90, (m.y - y) / (d || 1) * 90, fromHero);
+  }
+  for (const hu of S.humans) if (!hu.dead && dist(hu, { x, y }) < R + 3) killHuman(hu);
+  if (fromHero) {
+    for (const p of [...S.portals]) if (dist(p, { x, y }) < R + p.r) damagePortal(p, boom.dmg);
+    damagePentacleAt(x, y, R, boom.dmg);
+  }
+}
+
+function killHuman(hu) {
+  hu.dead = true;
+  hooks.stampBlood(hu.x, hu.y, 10, true);
+  for (let i = 0; i < 6; i++) part(hu.x, hu.y - 3, '#c8161e', 40, 0.5, true);
 }
 
 function damagePortal(p, d) {
+  const S = G.S;
   p.hp -= d; p.flash = 0.1;
-  if (p.hp <= 0) destroyPortal(p, true);
+  if (p.hp <= 0 && S.portals.includes(p)) destroyPortal(p, true);
+}
+function destroyPortal(p, byHero) {
+  const S = G.S;
+  const i = S.portals.indexOf(p);
+  if (i < 0) return;
+  S.portals.splice(i, 1);
+  const sw = S.swarms.get(p.swarm);
+  if (sw) sw.portal = null;
+  if (byHero) {
+    S.stats.portalsBroken++;
+    gainXp(PORTAL.xp);
+    hooks.toast('Le slayer a détruit un portail !', 'bad');
+    sfx('break'); shake(4);
+  } else sfx('collapse');
+  for (let k = 0; k < 40; k++) part(p.x, p.y, k % 3 ? '#c8161e' : '#050203', 70, 0.8);
+  S.fx.push({ kind: 'ring', x: p.x, y: p.y, r: 2, max: 20, life: 0.4, t: 0.4, c: '#ff4a3d' });
 }
 
-// =====================================================================
-//  Bestioles
-// =====================================================================
-function spawnZombie(type, x, y) {
-  const tp = TYPES[type];
-  const z = { id: nextId++, type, x, y, r: tp.r, hp: tp.hp, maxHp: tp.hp, cd: 0.5, flash: 0, face: 1, anim: Math.random() * 2, kx: 0, ky: 0, fuse: -1, wander: Math.random() * 6.28, lunge: 0, flank: Math.random() * 6.28, ox: (Math.random() - 0.5) * 6, oy: (Math.random() - 0.5) * 6, los: false, losT: 0 };
-  // petite variation de vitesse pour éviter la file indienne parfaite
-  z.speed = tp.speed * (0.85 + Math.random() * 0.3);
-  S.zombies.push(z);
-  S.sent++;
-  return z;
+function damagePentacleAt(x, y, r, d) {
+  const P = G.S.pentacle;
+  if (P.destroyed || P.summoned) return;
+  if (Math.hypot(P.x - x, P.y - y) > P.r + r) return;
+  P.hp -= d; P.flash = 0.1;
+  if (P.hp <= 0) { hooks.toast('Le slayer a brisé le grand pentacle !', 'bad'); shatterPentacle(); }
 }
 
-function damageZombie(z, d, kx = 0, ky = 0, fromHero = true) {
-  if (z.hp <= 0) return;
-  z.hp -= d; z.flash = 0.08;
-  z.kx += kx / TYPES[z.type].mass; z.ky += ky / TYPES[z.type].mass;
-  for (let i = 0; i < 3; i++) part(z.x, z.y, '#c8161e', 30, 0.35, true);
-  sfx('hit');
-  if (z.hp <= 0) killZombie(z, fromHero);
-}
-
-function killZombie(z, fromHero) {
-  z.dead = true;
-  S.slain++;
-  if (fromHero) gainXp(TYPES[z.type].xp);
-  stampCorpse(z);
-  stampBlood(z.x, z.y, 8, true);
-  for (let i = 0; i < 8; i++) part(z.x, z.y, i % 2 ? '#7d0f16' : '#c8161e', 50, 0.5, true);
-  sfx('kill');
-  if (z.type === 'bomber') explode(z.x, z.y, TYPES.bomber.boom);
-}
-
-function explode(x, y, boom) {
-  sfx('boom'); shake(5);
-  S.fx.push({ kind: 'boom', x, y, r: 2, max: boom.r, life: 0.35, t: 0.35 });
-  for (let i = 0; i < 30; i++) part(x, y, i % 3 ? '#ff4a3d' : '#eadbc8', 90, 0.5);
-  stampBlood(x, y, 25, true);
-  const h = S.hero;
-  if (!h.dead && !h.dash && Math.hypot(h.x - x, h.y - y) < boom.r + h.r) damageHero(boom.dmg);
-  for (const z of S.zombies) {
-    if (z.dead) continue;
-    const d = Math.hypot(z.x - x, z.y - y);
-    if (d < boom.r + z.r) damageZombie(z, boom.dmg * 0.6, (z.x - x) / (d || 1) * 80, (z.y - y) / (d || 1) * 80, false);
+function damageDoor(door, d) {
+  const S = G.S;
+  if (door.open) return;
+  door.hp -= d;
+  door.flash = 0.08;
+  sfx('doorHit');
+  if (door.hp <= 0) {
+    door.open = true;
+    S.stats.doorsBroken++;
+    S.pathT = 0;
+    S.hero.checkpoint = { x: S.hero.x, y: S.hero.y };
+    for (const [tx, ty] of door.tiles) for (let i = 0; i < 8; i++) part(tx * T + 5, ty * T + 5, i % 2 ? '#98a4b8' : '#4f5a70', 70, 0.7);
+    sfx('doorBreak'); shake(6);
+    hooks.toast(`Le slayer a enfoncé la porte${door.name ? ' « ' + door.name + ' »' : ''}`, 'bad');
+    updateHeroField();
   }
 }
 
 // =====================================================================
-//  Héros (piloté par l'IA)
+//  Le slayer
 // =====================================================================
 function damageHero(d) {
-  const h = S.hero;
+  const S = G.S, h = S.hero;
   if (h.dead || S.phase !== 'action' || h.invuln > 0) return;
   h.hp -= d; h.flash = 0.1;
-  stampBlood(h.x, h.y, 2);
+  hooks.stampBlood(h.x, h.y, 2);
   sfx('heroHurt');
   if (h.hp <= 0) heroDie();
 }
 
 function gainXp(n) {
-  const h = S.hero;
+  const S = G.S, h = S.hero;
   if (S.over) return;
   h.xp += n;
   while (h.xp >= xpNeed(h.level)) {
     h.xp -= xpNeed(h.level);
     h.level++;
-    h.maxHp += 12; h.dmg += 1.2; h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.1); h.regen += 0.15;
+    h.maxHp += HERO.hpPerLevel; h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.15);
     sfx('level');
-    S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 2, max: 30, life: 0.5, t: 0.5, c: '#eadbc8' });
-    let msg = `Le héros passe niveau ${h.level}`;
-    if (SKILL_LEVELS.includes(h.level) || h.level > 10) msg += ' — ' + learnSkill();
-    toast(msg, 'bad');
-    if (h.level >= LOSE_LEVEL) { endGame(false); return; }
+    S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 2, max: 30, life: 0.5, t: 0.5, c: '#ffb347' });
+    const newW = Object.values(WEAPONS).find((w) => w.level === h.level);
+    hooks.toast(`Le slayer passe niveau ${h.level}${newW ? ' — nouvelle arme : ' + newW.name + ' !' : ''}`, 'bad');
   }
-}
-
-function learnSkill() {
-  const h = S.hero;
-  const owned = Object.keys(h.skills);
-  let k;
-  if (!owned.length) k = 'fireball'; // le héros apprend d'abord à viser les portails
-  else {
-    const fresh = Object.keys(SKILLS).filter((s) => !h.skills[s]);
-    k = fresh.length ? fresh[(Math.random() * fresh.length) | 0] : owned[(Math.random() * owned.length) | 0];
-  }
-  h.skills[k] = (h.skills[k] || 0) + 1;
-  h.cds[k] = 1;
-  return h.skills[k] > 1 ? `${SKILLS[k].name} ${h.skills[k]}` : `apprend ${SKILLS[k].name} !`;
 }
 
 function heroDie() {
-  const h = S.hero;
+  const S = G.S, h = S.hero;
   h.dead = true;
-  S.kills++;
+  S.kills++; S.lives--;
   sfx('heroDie'); shake(10);
-  for (let i = 0; i < 70; i++) part(h.x, h.y, i % 4 ? '#c8161e' : '#eadbc8', 110, 1.0, true);
-  stampBlood(h.x, h.y, 60, true);
-  if (S.kills >= WIN_KILLS) { endGame(true); return; }
-  toast(`LE HÉROS EST TOMBÉ ! (${S.kills}/${WIN_KILLS})`, 'good');
+  for (let i = 0; i < 70; i++) part(h.x, h.y, i % 4 ? '#c8161e' : '#98a4b8', 110, 1.0, true);
+  hooks.stampBlood(h.x, h.y, 60, true);
+  if (S.lives <= 0) { endLevel(true); return; }
+  hooks.toast(`LE SLAYER EST TOMBÉ ! Plus que ${S.lives} vie${S.lives > 1 ? 's' : ''}.`, 'good');
   unlockNext('sa mort');
   S.fissures = Math.min(FISSURE_MAX, S.fissures + 1);
-  // il ressuscite dans sa cage, plus fort de son expérience
-  S.respawnT = 1.2;
+  h.respawnT = RESPAWN_TIME;
+  updateHeroField();
 }
 
 function respawnHero() {
-  const h = S.hero;
-  Object.assign(h, { x: HERO_SPAWN.x, y: HERO_SPAWN.y, hp: h.maxHp, dead: false, dash: null, mode: 'idle', fleeT: 0, potionT: 15 });
-  for (const k in h.cds) h.cds[k] = 1;
-  doorsClosed = true;
-  // les bestioles prises dans la cage sont écrasées par la résurrection
-  for (const z of S.zombies) if (inCage(Math.floor(z.x / T), Math.floor(z.y / T))) z.dead = true;
-  S.phase = 'prep'; S.prepT = PREP_NEXT;
-  S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 2, max: 25, life: 0.6, t: 0.6, c: '#eadbc8' });
+  const S = G.S, h = S.hero;
+  Object.assign(h, { x: h.checkpoint.x, y: h.checkpoint.y, hp: h.maxHp, dead: false, dash: null, breach: null, target: null, invuln: 3 });
+  for (const k in h.cds) h.cds[k] = 0.5;
+  // retour en force : il repousse tout ce qui l'attend
+  for (const m of S.mobs) {
+    if (m.dead) continue;
+    const d = dist(m, h);
+    if (d < 80) damageMob(m, 60 + h.level * 8, (m.x - h.x) / (d || 1) * 200, (m.y - h.y) / (d || 1) * 200);
+  }
+  S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 4, max: 80, life: 0.5, t: 0.5, c: '#ffb347' });
+  sfx('boom'); shake(6);
+  hooks.toast('Le slayer revient au dernier point de passage !', 'bad');
+  S.pathT = 0;
   updateHeroField();
-  refreshPrepUI();
 }
 
-function openDoors() {
-  if (S.phase !== 'prep') return;
-  S.phase = 'action';
-  doorsClosed = false;
-  sfx('door'); shake(3);
-  for (const [x, y] of doorTiles) for (let i = 0; i < 6; i++) part(x * T + 5, y * T + 5, '#3d0a0f', 40, 0.5);
-  updateHeroField();
-  refreshPrepUI();
-  // Onde de résurrection : il sort de sa cage en repoussant la horde
-  const h = S.hero;
-  if (S.kills > 0) {
-    h.invuln = 2;
-    for (const z of zombiesNear(h.x, h.y, 55)) {
-      const d = Math.hypot(z.x - h.x, z.y - h.y) || 1;
-      damageZombie(z, 30 + h.level * 4, (z.x - h.x) / d * 160, (z.y - h.y) / d * 160);
-    }
-    S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 4, max: 55, life: 0.5, t: 0.5, c: '#eadbc8' });
-    sfx('boom'); shake(6);
+function heroGoal() {
+  const S = G.S, h = S.hero, L = G.L;
+  if (h.hp < h.maxHp * 0.45) {
+    let best = null, bd = 160;
+    for (const p of S.pickups) { const d = dist(p, h); if (d < bd && lineOfSight(h.x, h.y, p.x, p.y, solidHero)) { bd = d; best = p; } }
+    if (best) return { kind: 'medkit', x: best.x, y: best.y, tiles: [[Math.floor(best.x / T), Math.floor(best.y / T)]] };
   }
+  if (S.boss && !S.boss.dead) return { kind: 'boss', x: S.boss.x, y: S.boss.y, tiles: [[Math.floor(S.boss.x / T), Math.floor(S.boss.y / T)]] };
+  if (!S.pentacle.destroyed) return { kind: 'pentacle', x: S.pentacle.x, y: S.pentacle.y, tiles: [[Math.floor(S.pentacle.x / T), Math.floor(S.pentacle.y / T)]] };
+  return { kind: 'exit', x: L.exit[0][0] * T, y: L.exit[0][1] * T, tiles: L.exit };
 }
 
-function zombiesNear(x, y, r) {
-  const out = [];
-  for (const z of S.zombies) if (!z.dead && Math.hypot(z.x - x, z.y - y) < r + z.r) out.push(z);
-  return out;
-}
-function nearestZombie(x, y, max = Infinity, exclude = null) {
-  let best = null, bd = max;
-  for (const z of S.zombies) {
-    if (z.dead || (exclude && exclude.has(z))) continue;
-    const d = Math.hypot(z.x - x, z.y - y);
-    if (d < bd) { bd = d; best = z; }
-  }
-  return best;
-}
-function nearestPortal(x, y, max = Infinity) {
-  let best = null, bd = max;
-  for (const p of S.portals) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
-  return best;
-}
+const heroPathBlocked = (tx, ty) => { const v = tileAt(tx, ty); return v === WALL || v === FURN || (v === EXIT && !G.S.exitOpen); };
 
 function updateHero(dt) {
-  const h = S.hero;
-  if (h.dead) return;
-  h.flash -= dt; h.slashT -= dt; h.invuln = (h.invuln || 0) - dt;
-  h.hp = Math.min(h.maxHp, h.hp + h.regen * dt);
-
-  if (S.phase === 'prep') {
-    // il fait les cent pas dans sa cage
-    h.pace += dt;
-    const tx = HERO_SPAWN.x + Math.sin(h.pace * 0.8) * 10, ty = HERO_SPAWN.y + Math.sin(h.pace * 1.3) * 4;
-    const dx = tx - h.x, dy = ty - h.y;
-    h.face = dx >= 0 ? 1 : -1; h.moving = Math.abs(dx) > 0.3;
-    move(h, dx * dt * 2, dy * dt * 2);
-    h.anim += dt * 4;
+  const S = G.S, h = S.hero;
+  if (h.dead) {
+    h.respawnT -= dt;
+    if (h.respawnT <= 0 && !S.over) respawnHero();
     return;
   }
+  h.flash -= dt; h.invuln -= dt; h.muzzle -= dt;
+  if (S.phase !== 'action') { h.anim = 0; return; }
+  h.hp = Math.min(h.maxHp, h.hp + HERO.regen * dt);
+  for (const k in WEAPONS) if (hasWeapon(k)) h.cds[k] = (h.cds[k] ?? 0) - dt;
 
-  // Potion de soin quand ça va mal
-  h.potionT -= dt;
-  if (h.hp < h.maxHp * 0.35 && h.potionT <= 0) {
-    h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.3); h.potionT = 30;
-    S.texts.push({ x: h.x, y: h.y - 10, s: '+' + Math.round(h.maxHp * 0.3), life: 1, c: '#eadbc8' });
-    sfx('potion');
+  // trousses de soin
+  for (let i = S.pickups.length - 1; i >= 0; i--) {
+    const p = S.pickups[i];
+    if (dist(p, h) < 9 && h.hp < h.maxHp) {
+      h.hp = Math.min(h.maxHp, h.hp + p.heal);
+      S.texts.push({ x: h.x, y: h.y - 14, s: '+' + p.heal, life: 1, c: '#8fb0dc' });
+      S.pickups.splice(i, 1);
+      sfx('potion');
+      S.pathT = 0;
+    }
   }
 
-  // Charge en cours
+  // la sortie !
+  if (S.exitOpen) {
+    if (G.L.exit.some(([tx, ty]) => Math.abs(h.x - (tx * T + 5)) < 9 && Math.abs(h.y - (ty * T + 5)) < 9)) { endLevel(false); return; }
+  }
+
+  // ruée en cours
   if (h.dash) {
-    const d = h.dash;
-    d.t -= dt;
-    move(h, d.vx * dt, d.vy * dt);
-    for (const z of zombiesNear(h.x, h.y, 9)) if (!d.hit.has(z)) { d.hit.add(z); damageZombie(z, h.dmg * 2 * skillMult('dash'), -d.vy * 0.4, d.vx * 0.4); }
-    for (const p of S.portals) if (Math.hypot(p.x - h.x, p.y - h.y) < p.r + 6 && !d.hit.has(p)) { d.hit.add(p); damagePortal(p, h.dmg * 2 * skillMult('dash')); }
-    part(h.x, h.y, '#eadbc8', 10, 0.25);
-    if (d.t <= 0) h.dash = null;
+    h.dash.t -= dt;
+    move(h, h.dash.vx * dt, h.dash.vy * dt, solidHero);
+    part(h.x, h.y, '#98a4b8', 10, 0.25);
+    if (h.dash.t <= 0) h.dash = null;
     return;
   }
 
-  // Choix de la cible
-  h.retarget -= dt; h.fleeT -= dt;
-  const near = zombiesNear(h.x, h.y, 30);
-  if (h.retarget <= 0) {
-    h.retarget = 0.4;
-    if (h.hp < h.maxHp * 0.3 && near.length >= 4 && h.fleeT < -2) { h.mode = 'flee'; h.fleeT = 1.5; }
-    else if (h.mode !== 'flee' || h.fleeT <= 0) {
-      const p = nearestPortal(h.x, h.y);
-      // s'il est submergé, il nettoie d'abord autour de lui
-      if (p && near.length < 8) { h.mode = 'portal'; h.target = p; }
-      else { const z = nearestZombie(h.x, h.y); if (z) { h.mode = 'hunt'; h.target = z; } else { h.mode = 'idle'; h.target = null; } }
-      if (h.target) bfs(heroGoalField, [[Math.floor(h.target.x / T), Math.floor(h.target.y / T)]]);
-    }
+  // chemin
+  S.pathT -= dt;
+  if (S.pathT <= 0) {
+    S.pathGoal = heroGoal();
+    heroPathField(S.pathField, S.pathGoal.tiles);
+    S.pathT = S.pathGoal.kind === 'boss' ? 0.5 : 1.5;
   }
-  if (h.target && (h.target.dead || (h.mode === 'portal' && !S.portals.includes(h.target)))) { h.target = null; h.retarget = 0; }
+  const goal = S.pathGoal;
 
-  // Déplacement
+  // cible
+  h.targetT -= dt;
+  if (h.targetT <= 0) { h.targetT = 0.12; h.target = pickTarget(); }
+  const tgt = h.target;
+
+  // déplacement
   let mx = 0, my = 0;
-  if (h.mode === 'flee' && near.length) {
-    let cx = 0, cy = 0; for (const z of near) { cx += z.x; cy += z.y; }
-    cx /= near.length; cy /= near.length;
-    mx = h.x - cx; my = h.y - cy;
-  } else if (h.target) {
-    const t = h.target;
-    const d = Math.hypot(t.x - h.x, t.y - h.y);
-    const reach = 10 + (t.r || 0);
-    if (d > reach) {
-      const step = d < 16 ? null : flowStep(heroGoalField, h.x, h.y);
-      const goal = step || t;
-      mx = goal.x - h.x; my = goal.y - h.y;
+  const close = [];
+  for (const m of S.mobs) if (!m.dead && Math.abs(m.x - h.x) < 22 && Math.abs(m.y - h.y) < 22 && dist(m, h) < 18) close.push(m);
+  h.breach = null;
+  if (close.length >= 5 && hasWeapon('dash') && h.cds.dash <= 0) {
+    // encerclé : ruée vers la zone la moins dense
+    let best = null, bc = Infinity;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2, x = h.x + Math.cos(a) * 40, y = h.y + Math.sin(a) * 40;
+      if (!lineOfSight(h.x, h.y, x, y, solidHero)) continue;
+      let c = 0; for (const m of S.mobs) if (!m.dead && Math.hypot(m.x - x, m.y - y) < 25) c++;
+      if (c < bc) { bc = c; best = a; }
     }
-  } else if (h.mode === 'idle') {
-    mx = W / 2 - h.x; my = H / 2 - h.y;
-    if (Math.hypot(mx, my) < 20) { mx = 0; my = 0; }
+    if (best !== null) { h.dash = { vx: Math.cos(best) * 200, vy: Math.sin(best) * 200, t: 0.2 }; h.cds.dash = WEAPONS.dash.cd; sfx('whirl'); return; }
+  }
+  if (close.length >= 3) {
+    let cx = 0, cy = 0; for (const m of close) { cx += m.x; cy += m.y; }
+    mx = h.x - cx / close.length; my = h.y - cy / close.length;
+  } else if (goal) {
+    const dg = Math.hypot(goal.x - h.x, goal.y - h.y);
+    const holdRange = goal.kind === 'pentacle' ? 50 : goal.kind === 'boss' ? 45 : 0;
+    if (holdRange && dg < holdRange && lineOfSight(h.x, h.y, goal.x, goal.y)) {
+      if (goal.kind === 'boss' && dg < 30) { mx = h.x - goal.x; my = h.y - goal.y; }
+    } else {
+      const st = flowStep(S.pathField, h.x, h.y, heroPathBlocked);
+      if (st) {
+        const d = doorAt(st.tx, st.ty);
+        if (d && !d.open) h.breach = d;
+        else { mx = st.x - h.x; my = st.y - h.y; }
+      } else if (dg > 4) { mx = goal.x - h.x; my = goal.y - h.y; }
+    }
   }
   const ml = Math.hypot(mx, my);
   h.moving = ml > 0.1;
   if (h.moving) {
-    const slow = near.length > 5 ? 0.7 : 1; // la horde le ralentit
-    move(h, mx / ml * h.speed * slow * dt, my / ml * h.speed * slow * dt);
-    h.face = mx >= 0 ? 1 : -1;
+    const sp = h.speed * (tgt ? 0.75 : 1) * (close.length > 3 ? 0.7 : 1);
+    move(h, mx / ml * sp * dt, my / ml * sp * dt, solidHero);
+    if (!tgt) h.face = mx >= 0 ? 1 : -1;
     h.anim += dt * 8;
   }
 
-  // Attaque de base : grand coup d'épée en arc
-  h.atkT -= dt;
-  if (h.atkT <= 0) {
-    const z = nearestZombie(h.x, h.y, 14);
-    const p = nearestPortal(h.x, h.y, 13 + PORTAL.r);
-    const tgt = p && (!z || h.mode === 'portal') ? p : z;
-    if (tgt) {
-      h.atkT = h.atkCd;
-      const a = Math.atan2(tgt.y - h.y, tgt.x - h.x);
-      h.slashA = a; h.slashT = 0.15; h.face = Math.cos(a) >= 0 ? 1 : -1;
-      sfx('slash');
-      for (const o of zombiesNear(h.x, h.y, 14)) {
-        let da = Math.atan2(o.y - h.y, o.x - h.x) - a;
-        da = Math.atan2(Math.sin(da), Math.cos(da));
-        if (Math.abs(da) < 1.2) damageZombie(o, h.dmg, Math.cos(a) * 40, Math.sin(a) * 40);
-      }
-      if (p) damagePortal(p, h.dmg);
-    }
-  }
-
-  // Compétences
-  for (const k of Object.keys(h.skills)) {
-    h.cds[k] -= dt;
-    if (h.cds[k] > 0) continue;
-    if (castSkill(k)) h.cds[k] = SKILLS[k].cd * Math.pow(0.9, h.skills[k] - 1);
-  }
+  // tir
+  const shootAt = tgt || (h.breach ? doorTarget(h.breach) : null);
+  if (shootAt) fireWeapons(shootAt, close.length);
 }
 
-const skillMult = (k) => 1 + 0.4 * ((S.hero.skills[k] || 1) - 1);
+function doorTarget(d) {
+  let bx = 0, by = 0;
+  for (const [x, y] of d.tiles) { bx += x * T + 5; by += y * T + 5; }
+  return { kind: 'door', ref: d, x: bx / d.tiles.length, y: by / d.tiles.length };
+}
 
-function castSkill(k) {
-  const h = S.hero;
-  const m = skillMult(k);
-  switch (k) {
-    case 'fireball': {
-      const tgt = nearestPortal(h.x, h.y, 120) || nearestZombie(h.x, h.y, 80);
-      if (!tgt) return false;
-      const a = Math.atan2(tgt.y - h.y, tgt.x - h.x);
-      S.projs.push({ kind: 'fire', x: h.x, y: h.y, vx: Math.cos(a) * 110, vy: Math.sin(a) * 110, dmg: h.dmg * 2.5 * m, r: 14, life: 1.5 });
-      sfx('fire');
-      return true;
+function pickTarget() {
+  const S = G.S, h = S.hero;
+  const range = hasWeapon('minigun') ? WEAPONS.minigun.range : WEAPONS.shotgun.range + 10;
+  let best = null, bd = Infinity;
+  if (S.boss && !S.boss.dead && dist(S.boss, h) < range + 30 && lineOfSight(h.x, h.y, S.boss.x, S.boss.y)) return { kind: 'mob', ref: S.boss, x: S.boss.x, y: S.boss.y - 8 };
+  // les portails sont prioritaires s'il n'est pas débordé
+  let nearCount = 0;
+  for (const m of S.mobs) if (!m.dead && dist(m, h) < 30) nearCount++;
+  if (nearCount < 4) {
+    for (const p of S.portals) {
+      const d = dist(p, h);
+      if (d < range + 20 && d < bd && lineOfSight(h.x, h.y, p.x, p.y)) { bd = d; best = { kind: 'portal', ref: p, x: p.x, y: p.y }; }
     }
-    case 'whirl': {
-      const rad = 22 + 2 * h.skills[k];
-      const zs = zombiesNear(h.x, h.y, rad);
-      if (zs.length < 3) return false;
-      for (const z of zs) { const d = Math.hypot(z.x - h.x, z.y - h.y) || 1; damageZombie(z, h.dmg * 2 * m, (z.x - h.x) / d * 70, (z.y - h.y) / d * 70); }
-      S.fx.push({ kind: 'whirl', x: h.x, y: h.y, r: rad, life: 0.3, t: 0.3 });
-      sfx('whirl');
-      return true;
-    }
-    case 'chain': {
-      let cur = nearestZombie(h.x, h.y, 70);
-      if (!cur) return false;
-      const hit = new Set();
-      let px = h.x, py = h.y;
-      for (let i = 0; i < 3 + h.skills[k] && cur; i++) {
-        hit.add(cur);
-        S.fx.push({ kind: 'bolt', x: px, y: py, x2: cur.x, y2: cur.y, life: 0.18, t: 0.18 });
-        px = cur.x; py = cur.y;
-        damageZombie(cur, h.dmg * 1.8 * m);
-        cur = nearestZombie(px, py, 35, hit);
-      }
-      sfx('zap');
-      return true;
-    }
-    case 'nova': {
-      const zs = zombiesNear(h.x, h.y, 45);
-      if (zs.length < 6 && h.hp > h.maxHp * 0.5) return false;
-      if (!zs.length) return false;
-      for (const z of zs) { const d = Math.hypot(z.x - h.x, z.y - h.y) || 1; damageZombie(z, h.dmg * 3 * m, (z.x - h.x) / d * 130, (z.y - h.y) / d * 130); }
-      for (const p of S.portals) if (Math.hypot(p.x - h.x, p.y - h.y) < 45) damagePortal(p, h.dmg * 2 * m);
-      S.fx.push({ kind: 'ring', x: h.x, y: h.y, r: 4, max: 45, life: 0.45, t: 0.45, c: '#eadbc8' });
-      sfx('boom'); shake(4);
-      return true;
-    }
-    case 'dash': {
-      if (h.mode !== 'portal' || !h.target) return false;
-      const d = Math.hypot(h.target.x - h.x, h.target.y - h.y);
-      if (d < 25 || d > 90) return false;
-      const a = Math.atan2(h.target.y - h.y, h.target.x - h.x);
-      h.dash = { vx: Math.cos(a) * 220, vy: Math.sin(a) * 220, t: Math.min(0.3, d / 220), hit: new Set() };
-      h.face = Math.cos(a) >= 0 ? 1 : -1;
-      sfx('whirl');
-      return true;
-    }
+    if (best) return best;
   }
-  return false;
+  for (const m of S.mobs) {
+    if (m.dead) continue;
+    const d = dist(m, h);
+    if (d < range && d < bd && lineOfSight(h.x, h.y, m.x, m.y)) { bd = d; best = { kind: 'mob', ref: m, x: m.x, y: m.y - 3 }; }
+  }
+  if (best) return best;
+  const P = S.pentacle;
+  if (!P.destroyed && !P.summoned && dist(P, h) < 90 && lineOfSight(h.x, h.y, P.x, P.y)) return { kind: 'pentacle', ref: P, x: P.x, y: P.y };
+  return null;
+}
+
+function fireWeapons(t, crowd) {
+  const S = G.S, h = S.hero;
+  if (t.kind === 'mob') { if (t.ref.dead) return; t.x = t.ref.x; t.y = t.ref.y - (t.ref.type === 'boss' ? 8 : 3); }
+  const d = Math.hypot(t.x - h.x, t.y - h.y);
+  const a = Math.atan2(t.y - h.y, t.x - h.x);
+  h.aim = a; h.face = Math.cos(a) >= 0 ? 1 : -1;
+  const big = t.kind !== 'mob' || t.ref.type === 'mastodonte' || t.ref.type === 'boss';
+  let cluster = 0;
+  if (t.kind === 'mob') for (const m of S.mobs) if (!m.dead && Math.hypot(m.x - t.x, m.y - t.y) < 24) cluster++;
+  const muzzleX = h.x + Math.cos(a) * 7, muzzleY = h.y - 5 + Math.sin(a) * 7;
+
+  if (hasWeapon('plasma') && h.cds.plasma <= 0 && d < WEAPONS.plasma.range && (crowd + cluster >= 12 || t.ref?.type === 'boss')) {
+    h.cds.plasma = WEAPONS.plasma.cd;
+    S.bullets.push({ kind: 'plasma', x: muzzleX, y: muzzleY, vx: Math.cos(a) * 90, vy: Math.sin(a) * 90, life: 2.5 });
+    sfx('plasma'); h.muzzle = 0.1;
+  }
+  if (hasWeapon('rocket') && h.cds.rocket <= 0 && d < WEAPONS.rocket.range && d > 25 && t.kind !== 'door' && (big || cluster >= 5)) {
+    h.cds.rocket = WEAPONS.rocket.cd;
+    S.bullets.push({ kind: 'rocket', x: muzzleX, y: muzzleY, vx: Math.cos(a) * 160, vy: Math.sin(a) * 160, life: 1.5 });
+    sfx('rocket'); h.muzzle = 0.08;
+  }
+  if (hasWeapon('grenade') && h.cds.grenade <= 0 && d < WEAPONS.grenade.range && d > 30 && (cluster >= 4 || t.kind === 'portal' || t.kind === 'pentacle')) {
+    h.cds.grenade = WEAPONS.grenade.cd;
+    const fl = d / 110;
+    S.bullets.push({ kind: 'grenade', x: h.x, y: h.y - 4, sx: h.x, sy: h.y - 4, tx: t.x, ty: t.y, t: 0, dur: fl, life: fl + 0.1 });
+    sfx('grenade');
+  }
+  if (hasWeapon('minigun') && h.cds.minigun <= 0 && d < WEAPONS.minigun.range) {
+    const w = WEAPONS.minigun;
+    h.cds.minigun = w.cd;
+    const aa = a + (Math.random() - 0.5) * w.spread;
+    S.bullets.push({ kind: 'bullet', x: muzzleX, y: muzzleY, vx: Math.cos(aa) * w.speed, vy: Math.sin(aa) * w.speed, dmg: w.dmg, life: w.range / w.speed });
+    sfx('minigun'); h.muzzle = 0.05;
+    if (Math.random() < 0.3) part(h.x, h.y - 4, '#ffb347', 30, 0.2);
+  }
+  if (h.cds.shotgun <= 0 && d < WEAPONS.shotgun.range) {
+    const w = WEAPONS.shotgun;
+    h.cds.shotgun = w.cd;
+    for (let i = 0; i < w.pellets; i++) {
+      const aa = a + (Math.random() - 0.5) * w.spread;
+      const sp = w.speed * (0.85 + Math.random() * 0.3);
+      S.bullets.push({ kind: 'bullet', x: muzzleX, y: muzzleY, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, dmg: w.dmg, life: w.range / sp });
+    }
+    sfx('shotgun'); h.muzzle = 0.1; shake(1);
+    for (let i = 0; i < 4; i++) part(muzzleX, muzzleY, '#ffb347', 50, 0.15);
+  }
 }
 
 // =====================================================================
 //  Boucle de mise à jour
 // =====================================================================
-function update(dt) {
+export function update(dt) {
+  const S = G.S;
   if (!S || S.over || S.paused) return;
   S.t += dt;
 
-  // Ressources : les jauges de bestioles se remplissent avec le temps
   for (let i = 0; i < S.unlocked; i++) {
-    const k = ORDER[i], tp = TYPES[k];
+    const k = DEMONS[i], tp = TYPES[k];
     S.stock[k] = Math.min(tp.cap, S.stock[k] + tp.regen * dt);
   }
   if (S.fissures < FISSURE_MAX) {
@@ -690,23 +689,18 @@ function update(dt) {
     if (S.fissureT >= FISSURE_REGEN) { S.fissureT = 0; S.fissures++; }
   } else S.fissureT = 0;
 
-  if (S.hero.dead && S.respawnT > 0) {
-    S.respawnT -= dt;
-    if (S.respawnT <= 0) respawnHero();
-  }
-  if (S.phase === 'prep') {
-    S.prepT -= dt;
-    if (S.prepT <= 0) openDoors();
+  if (S.phase === 'arrival') {
+    S.arrivalT -= dt;
+    if (S.arrivalT <= 0) startAction();
   } else {
     S.unlockT -= dt;
     if (S.unlockT <= 0) { S.unlockT = UNLOCK_EVERY; unlockNext('le temps'); }
   }
 
-  // Champ de flux recalculé régulièrement
-  S.fieldT -= dt;
-  if (S.fieldT <= 0) { S.fieldT = 0.2; updateHeroField(); }
+  S.heroFieldT -= dt;
+  if (S.heroFieldT <= 0) { S.heroFieldT = 0.25; updateHeroField(); }
 
-  // Portails : en préparation ils se chargent, en action ils crachent puis s'effondrent
+  // portails : en attente pendant l'arrivée, puis ils vomissent leur horde
   for (const p of [...S.portals]) {
     p.anim += dt; p.flash -= dt;
     if (S.phase !== 'action') continue;
@@ -717,527 +711,356 @@ function update(dt) {
       const type = p.queue.shift();
       const a = Math.random() * 6.28;
       let x = p.x + Math.cos(a) * 3, y = p.y + Math.sin(a) * 3;
-      if (collides(x, y, TYPES[type].r)) { x = p.x; y = p.y; }
-      spawnZombie(type, x, y);
+      if (collides(x, y, TYPES[type].r, solidMob)) { x = p.x; y = p.y; }
+      spawnMob(type, x, y, p.swarm);
       for (let i = 0; i < 5; i++) part(x, y, '#ff4a3d', 30, 0.3);
     }
     if (p.life <= 0) destroyPortal(p, false);
   }
 
-  updateHero(dt);
-  updateZombies(dt);
-  updateProjectiles(dt);
+  // pentacle et rituel : les possédés qui l'atteignent sont sacrifiés
+  const P = S.pentacle;
+  P.anim += dt; P.flash -= dt;
+  if (!P.destroyed) {
+    for (const m of S.mobs) {
+      if (m.dead || m.type !== 'possede' || m.engaged) continue;
+      if (dist(m, P) < P.r) {
+        m.dead = true; S.selected.delete(m);
+        P.souls++;
+        sfx('soul');
+        for (let i = 0; i < 14; i++) part(m.x, m.y - 3, i % 2 ? '#ff4a3d' : '#eadbc8', 50, 0.7);
+        S.fx.push({ kind: 'soul', x: m.x, y: m.y - 4, tx: P.x, ty: P.y, life: 0.6, t: 0.6 });
+        if (P.summoned && S.boss) {
+          S.boss.hp = Math.min(S.boss.maxHp, S.boss.hp + RITUAL.healPerSoul);
+          S.texts.push({ x: S.boss.x, y: S.boss.y - 22, s: '+' + RITUAL.healPerSoul, life: 1, c: '#ff4a3d' });
+        } else hooks.toast(`Âme sacrifiée : ${P.souls}/${RITUAL.souls}`, 'good');
+        if (!P.summoned && P.souls >= RITUAL.souls) summonBoss();
+      }
+    }
+  }
 
-  // Particules & effets
+  updateHumans(dt);
+  updateHero(dt);
+  updateMobs(dt);
+  updateBullets(dt);
+  if (S.boss) for (const k in S.boss.cds) S.boss.cds[k] -= dt;
+
   for (const q of S.parts) {
     q.life -= dt;
     q.x += q.vx * dt; q.y += q.vy * dt;
     q.vx *= Math.exp(-5 * dt); q.vy *= Math.exp(-5 * dt);
-    if (q.life <= 0 && q.blood) stampBlood(q.x, q.y, 1);
+    if (q.life <= 0 && q.blood) hooks.stampBlood(q.x, q.y, 1);
   }
   S.parts = S.parts.filter((q) => q.life > 0);
   for (const f of S.fx) f.t -= dt;
   S.fx = S.fx.filter((f) => f.t > 0);
   for (const t of S.texts) { t.life -= dt; t.y -= 12 * dt; }
   S.texts = S.texts.filter((t) => t.life > 0);
+  S.humans = S.humans.filter((h) => !h.dead);
   S.shake = Math.max(0, S.shake - dt * 25);
+
+  // ménage des essaims vides
+  if (Math.floor(S.t * 2) !== Math.floor((S.t - dt) * 2)) {
+    const alive = new Set(S.mobs.map((m) => m.swarm));
+    for (const [id, sw] of S.swarms) if (!alive.has(id) && !sw.portal) S.swarms.delete(id);
+  }
 }
 
-// Grille spatiale pour la séparation entre bestioles
-const buckets = Array.from({ length: GW * GH }, () => []);
-function updateZombies(dt) {
-  const h = S.hero;
-  for (const b of buckets) b.length = 0;
-  for (const z of S.zombies) {
-    if (z.dead) continue;
-    const tp = TYPES[z.type];
-    z.cd -= dt; z.flash -= dt; z.lunge -= dt;
-    let tx = null, ty = null;
-    const dx = h.x - z.x, dy = h.y - z.y, d = Math.hypot(dx, dy);
-    const chase = !h.dead && S.phase === 'action';
-    z.losT -= dt;
-    if (chase && d < 90 && z.losT <= 0) { z.losT = 0.2 + Math.random() * 0.15; z.los = lineOfSight(z.x, z.y, h.x, h.y); }
-    if (chase && (d < 14 || (d < 90 && z.los))) {
-      // en vue : il fonce, en visant son propre angle d'attaque pour encercler
-      const k = Math.min(1, d / 30) * 10;
-      tx = h.x + Math.cos(z.flank) * k; ty = h.y + Math.sin(z.flank) * k;
-    } else {
-      const st = flowStep(heroField, z.x, z.y);
-      if (st) { tx = st.x + z.ox; ty = st.y + z.oy; }
-      else if (chase) { tx = h.x; ty = h.y; }
+function startAction() {
+  const S = G.S;
+  S.phase = 'action';
+  sfx('door'); shake(4);
+  hooks.toast('LE SLAYER EST ENTRÉ DANS LE HALL !', 'bad');
+  S.pathT = 0;
+}
+export function skipArrival() { if (G.S && G.S.phase === 'arrival') startAction(); }
+
+export function updateHeroField() {
+  const S = G.S, h = S.hero;
+  const p = h.dead ? h.checkpoint : h;
+  bfs(S.heroField, [[Math.floor(p.x / T), Math.floor(p.y / T)]], solidMob);
+}
+
+function updateHumans(dt) {
+  const S = G.S, h = S.hero;
+  for (const hu of S.humans) {
+    hu.anim += dt * 4;
+    if (hu.state === 'converting') {
+      hu.convT -= dt;
+      if (Math.random() < 0.3) part(hu.x, hu.y - 4, '#ff4a3d', 20, 0.4);
+      if (hu.convT <= 0) {
+        hu.dead = true;
+        S.stats.converted++;
+        // rejoint un essaim de possédés en attente tout proche, sinon en crée un
+        let sw = null;
+        for (const s of S.swarms.values()) {
+          if (s.order !== 'hold' || s.portal) continue;
+          if (Math.hypot(s.tx - hu.x, s.ty - hu.y) < 60 && S.mobs.some((m) => !m.dead && m.swarm === s.id && m.type === 'possede')) { sw = s; break; }
+        }
+        if (!sw) sw = newSwarm('hold', hu.x, hu.y);
+        spawnMob('possede', hu.x, hu.y, sw.id);
+        S.stats.sent--;
+        hooks.stampBlood(hu.x, hu.y, 6, true);
+        sfx('kill');
+      }
+      continue;
     }
-    // comportements spéciaux
-    if (chase && z.type === 'spitter' && d < tp.range) {
-      tx = null;
-      if (z.cd <= 0) {
-        z.cd = tp.atkCd;
-        S.projs.push({ kind: 'spit', x: z.x, y: z.y - 2, vx: dx / d * 70, vy: dy / d * 70, dmg: tp.dmg, r: 2, life: 1.2 });
-        sfx('spit');
+    // menace : le slayer ou un démon trop proche
+    hu.fleeT -= dt;
+    if (hu.fleeT <= 0) {
+      hu.fleeT = 0.3;
+      const threats = [];
+      if (!h.dead && S.phase === 'action' && dist(h, hu) < 45) threats.push(h);
+      for (const m of S.mobs) if (!m.dead && Math.abs(m.x - hu.x) < 35 && Math.abs(m.y - hu.y) < 35) threats.push(m);
+      if (threats.length) {
+        let cx = 0, cy = 0; for (const t of threats) { cx += t.x; cy += t.y; }
+        cx /= threats.length; cy /= threats.length;
+        const dx = hu.x - cx, dy = hu.y - cy, l = Math.hypot(dx, dy) || 1;
+        hu.tx = hu.x + dx / l * 30; hu.ty = hu.y + dy / l * 30;
+        hu.state = 'flee';
+      } else {
+        hu.state = 'idle';
+        hu.wanderT -= 0.3;
+        if (hu.wanderT <= 0) {
+          hu.wanderT = 2 + Math.random() * 4;
+          hu.tx = hu.homeX + (Math.random() - 0.5) * 40; hu.ty = hu.homeY + (Math.random() - 0.5) * 30;
+        }
       }
     }
-    if (chase && z.type === 'bomber') {
-      if (z.fuse < 0 && d < h.r + z.r + 5) z.fuse = 0.35;
-      if (z.fuse >= 0) { z.fuse -= dt; tx = h.x; ty = h.y; if (z.fuse <= 0) { z.dead = true; killZombie(z, false); continue; } }
+    const dx = hu.tx - hu.x, dy = hu.ty - hu.y, l = Math.hypot(dx, dy);
+    if (l > 2) {
+      const sp = hu.state === 'flee' ? 22 : 6;
+      move(hu, dx / l * sp * dt, dy / l * sp * dt, solidHero);
+      hu.face = dx >= 0 ? 1 : -1;
+      hu.moving = true;
+    } else hu.moving = false;
+  }
+}
+
+// Grille spatiale pour les collisions de la horde
+let buckets = [];
+function bucketIndex(x, y) {
+  const L = G.L;
+  return Math.min(L.h - 1, Math.max(0, Math.floor(y / T))) * L.w + Math.min(L.w - 1, Math.max(0, Math.floor(x / T)));
+}
+
+function updateMobs(dt) {
+  const S = G.S, L = G.L, h = S.hero;
+  if (buckets.length !== L.w * L.h) buckets = Array.from({ length: L.w * L.h }, () => []);
+  for (const b of buckets) b.length = 0;
+  const heroAlive = !h.dead && S.phase === 'action';
+  const swarmSize = new Map();
+  for (const m of S.mobs) if (!m.dead) swarmSize.set(m.swarm, (swarmSize.get(m.swarm) || 0) + 1);
+
+  for (const m of S.mobs) {
+    if (m.dead) continue;
+    const tp = TYPES[m.type];
+    const sw = S.swarms.get(m.swarm);
+    m.cd -= dt; m.flash -= dt; m.lunge -= dt;
+    const dx = h.x - m.x, dy = h.y - m.y, d = Math.hypot(dx, dy);
+    m.losT -= dt;
+    if (heroAlive && d < 110 && m.losT <= 0) { m.losT = 0.2 + Math.random() * 0.15; m.los = lineOfSight(m.x, m.y, h.x, h.y, solidMob) && lineOfSight(m.x, m.y, h.x, h.y); }
+    if (d >= 110) m.los = false;
+
+    // ordres : attaque, ou attente en embuscade
+    let chase = false;
+    if (heroAlive) {
+      if (!sw || sw.order === 'attack') chase = true;
+      else {
+        if (m.engaged && d > DISENGAGE) m.engaged = false;
+        if (!m.engaged && d < AGGRO && m.los) {
+          for (const o of S.mobs) if (o.swarm === m.swarm && !o.dead) o.engaged = true; // tout l'essaim se réveille
+        }
+        chase = m.engaged;
+      }
+    } else m.engaged = false;
+
+    // la charge du boss
+    if (m.type === 'boss' && m.dash) {
+      m.dash.t -= dt;
+      move(m, m.dash.vx * dt, m.dash.vy * dt, solidMob);
+      part(m.x, m.y, '#ff4a3d', 20, 0.3);
+      if (!m.dash.hit && heroAlive && d < m.r + h.r + 4) {
+        m.dash.hit = true;
+        damageHero(35);
+        move(h, m.dash.vx * 0.15, m.dash.vy * 0.15, solidHero);
+        shake(6);
+      }
+      if (m.dash.t <= 0) m.dash = null;
+      buckets[bucketIndex(m.x, m.y)].push(m);
+      continue;
     }
-    if (chase && tp.dmg > 0 && z.type !== 'spitter' && d < h.r + z.r + 1.5 && z.cd <= 0) {
-      z.cd = tp.atkCd; z.lunge = 0.15;
-      damageHero(tp.dmg);
+
+    let tx = null, ty = null;
+    if (chase) {
+      if (d < 14 || (d < 110 && m.los)) {
+        const k = Math.min(1, d / 30) * 10;
+        tx = h.x + Math.cos(m.flank) * k; ty = h.y + Math.sin(m.flank) * k;
+      } else {
+        const st = flowStep(S.heroField, m.x, m.y, solidMob);
+        if (st) { tx = st.x + m.ox * 3; ty = st.y + m.oy * 3; }
+      }
+      if (m.type === 'cracheur' && d < tp.range && m.los) {
+        tx = null;
+        if (m.cd <= 0) {
+          m.cd = tp.atkCd;
+          S.bullets.push({ kind: 'spit', x: m.x, y: m.y - 4, vx: dx / d * 80, vy: dy / d * 80, dmg: tp.dmg, life: 1.2 });
+          sfx('spit');
+        }
+      }
+      if (m.type === 'kamikaze') {
+        if (m.fuse < 0 && d < h.r + m.r + 6) m.fuse = 0.35;
+        if (m.fuse >= 0) { m.fuse -= dt; tx = h.x; ty = h.y; if (m.fuse <= 0) { killMob(m, false); continue; } }
+      }
+      if (tp.dmg > 0 && m.type !== 'cracheur' && d < h.r + m.r + (m.type === 'boss' ? 5 : 1.5) && m.cd <= 0) {
+        m.cd = tp.atkCd; m.lunge = 0.15;
+        damageHero(tp.dmg);
+        if (m.type === 'boss') { S.fx.push({ kind: 'ring', x: m.x, y: m.y, r: 4, max: 22, life: 0.25, t: 0.25, c: '#eadbc8' }); shake(3); sfx('boom'); }
+      }
+    } else if (sw && sw.order === 'hold' && sw.field) {
+      const n = swarmSize.get(m.swarm) || 1;
+      const spread = 3 + Math.sqrt(n) * 4;
+      const gx = sw.tx + m.ox * spread, gy = sw.ty + m.oy * spread;
+      if (Math.hypot(gx - m.x, gy - m.y) > 3) {
+        if (Math.hypot(sw.tx - m.x, sw.ty - m.y) < spread + 12) { tx = gx; ty = gy; }
+        else { const st = flowStep(sw.field, m.x, m.y, solidMob); if (st) { tx = st.x + m.ox * 2; ty = st.y + m.oy * 2; } else { tx = gx; ty = gy; } }
+      }
     }
     let vx = 0, vy = 0;
     if (tx !== null) {
-      const ax = tx - z.x, ay = ty - z.y, al = Math.hypot(ax, ay) || 1;
-      const sp = z.fuse >= 0 ? z.speed * 1.8 : z.speed;
-      vx = ax / al * sp; vy = ay / al * sp;
-    } else if (!chase) {
-      z.wander += (Math.random() - 0.5) * dt * 4;
-      vx = Math.cos(z.wander) * z.speed * 0.3; vy = Math.sin(z.wander) * z.speed * 0.3;
+      const ax = tx - m.x, ay = ty - m.y, al = Math.hypot(ax, ay) || 1;
+      const sp = m.fuse >= 0 ? m.speed * 1.8 : m.speed * (chase ? 1 : 1.15);
+      if (al > 0.5) { vx = ax / al * sp; vy = ay / al * sp; }
     }
-    if (Math.abs(vx) > 0.5) z.face = vx > 0 ? 1 : -1;
-    z.anim += dt * (2 + z.speed / 8);
-    z.kx *= Math.exp(-8 * dt); z.ky *= Math.exp(-8 * dt);
-    move(z, (vx + z.kx) * dt, (vy + z.ky) * dt);
-    const bi = Math.min(GH - 1, Math.max(0, Math.floor(z.y / T))) * GW + Math.min(GW - 1, Math.max(0, Math.floor(z.x / T)));
-    buckets[bi].push(z);
+    if (Math.abs(vx) > 0.5) m.face = vx > 0 ? 1 : -1;
+    else if (chase) m.face = dx > 0 ? 1 : -1;
+    if (vx || vy) m.anim += dt * (2 + m.speed / 8);
+    m.kx *= Math.exp(-8 * dt); m.ky *= Math.exp(-8 * dt);
+    move(m, (vx + m.kx) * dt, (vy + m.ky) * dt, solidMob);
+    buckets[bucketIndex(m.x, m.y)].push(m);
   }
-  // séparation : la horde se bouscule et forme une masse
-  for (const a of S.zombies) {
+
+  // séparation : la horde se bouscule
+  for (const a of S.mobs) {
     if (a.dead) continue;
     const cx = Math.floor(a.x / T), cy = Math.floor(a.y / T);
     for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
       const nx = cx + ox, ny = cy + oy;
-      if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
-      for (const b of buckets[ny * GW + nx]) {
+      if (nx < 0 || ny < 0 || nx >= L.w || ny >= L.h) continue;
+      for (const b of buckets[ny * L.w + nx]) {
         if (b.id <= a.id || b.dead) continue;
         const ddx = b.x - a.x, ddy = b.y - a.y, dd = Math.hypot(ddx, ddy) || 0.01;
         const ov = a.r + b.r - dd;
         if (ov <= 0) continue;
         const ma = TYPES[a.type].mass, mb = TYPES[b.type].mass;
         const ux = ddx / dd, uy = ddy / dd;
-        move(a, -ux * ov * mb / (ma + mb) * 0.6, -uy * ov * mb / (ma + mb) * 0.6);
-        move(b, ux * ov * ma / (ma + mb) * 0.6, uy * ov * ma / (ma + mb) * 0.6);
+        move(a, -ux * ov * mb / (ma + mb) * 0.6, -uy * ov * mb / (ma + mb) * 0.6, solidMob);
+        move(b, ux * ov * ma / (ma + mb) * 0.6, uy * ov * ma / (ma + mb) * 0.6, solidMob);
       }
     }
   }
-  // le héros fend la foule, mais un tank le bloque
+  // le slayer fend la foule, mais un mastodonte le bloque
   if (!h.dead && !h.dash) {
-    for (const z of zombiesNear(h.x, h.y, h.r + 2)) {
-      const ddx = z.x - h.x, ddy = z.y - h.y, dd = Math.hypot(ddx, ddy) || 0.01;
-      const ov = h.r + z.r - dd;
+    for (const m of S.mobs) {
+      if (m.dead || Math.abs(m.x - h.x) > 16 || Math.abs(m.y - h.y) > 16) continue;
+      const ddx = m.x - h.x, ddy = m.y - h.y, dd = Math.hypot(ddx, ddy) || 0.01;
+      const ov = h.r + m.r - dd;
       if (ov <= 0) continue;
-      const mz = TYPES[z.type].mass, mh = 3;
-      move(z, ddx / dd * ov * mh / (mh + mz), ddy / dd * ov * mh / (mh + mz));
-      move(h, -ddx / dd * ov * mz / (mh + mz), -ddy / dd * ov * mz / (mh + mz));
+      const mm = TYPES[m.type].mass, mh = 3;
+      move(m, ddx / dd * ov * mh / (mh + mm), ddy / dd * ov * mh / (mh + mm), solidMob);
+      move(h, -ddx / dd * ov * mm / (mh + mm), -ddy / dd * ov * mm / (mh + mm), solidHero);
     }
   }
-  S.zombies = S.zombies.filter((z) => !z.dead);
+  S.mobs = S.mobs.filter((m) => !m.dead);
 }
 
-function updateProjectiles(dt) {
-  const h = S.hero;
-  for (const p of S.projs) {
-    p.life -= dt;
-    p.x += p.vx * dt; p.y += p.vy * dt;
-    const wall = collides(p.x, p.y, 1);
-    if (p.kind === 'fire') {
-      part(p.x, p.y, Math.random() < 0.5 ? '#ff4a3d' : '#eadbc8', 10, 0.2);
-      let hit = wall || p.life <= 0;
-      if (!hit) for (const z of S.zombies) if (!z.dead && Math.hypot(z.x - p.x, z.y - p.y) < z.r + 3) { hit = true; break; }
-      if (!hit) for (const q of S.portals) if (Math.hypot(q.x - p.x, q.y - p.y) < q.r + 3) { hit = true; break; }
-      if (hit) {
-        p.life = 0;
-        S.fx.push({ kind: 'boom', x: p.x, y: p.y, r: 2, max: p.r, life: 0.25, t: 0.25 });
-        for (const z of zombiesNear(p.x, p.y, p.r)) { const d = Math.hypot(z.x - p.x, z.y - p.y) || 1; damageZombie(z, p.dmg, (z.x - p.x) / d * 60, (z.y - p.y) / d * 60); }
-        for (const q of [...S.portals]) if (Math.hypot(q.x - p.x, q.y - p.y) < p.r + q.r) damagePortal(q, p.dmg);
-        sfx('boom'); shake(2);
-      }
-    } else if (p.kind === 'spit') {
-      if (!h.dead && Math.hypot(h.x - p.x, h.y - p.y) < h.r + p.r) { damageHero(p.dmg); p.life = 0; stampBlood(p.x, p.y, 4); }
-      else if (wall) { p.life = 0; stampBlood(p.x, p.y, 3); }
+function hitMobAt(x, y, extra = 1) {
+  const L = G.L;
+  const cx = Math.floor(x / T), cy = Math.floor(y / T);
+  for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+    const nx = cx + ox, ny = cy + oy;
+    if (nx < 0 || ny < 0 || nx >= L.w || ny >= L.h) continue;
+    for (const m of buckets[ny * L.w + nx]) {
+      if (m.dead) continue;
+      const my = m.type === 'boss' ? m.y - 8 : m.y - 3;
+      if (Math.hypot(m.x - x, my - y) < m.r + extra) return m;
     }
   }
-  S.projs = S.projs.filter((p) => p.life > 0);
+  return null;
+}
+
+function updateBullets(dt) {
+  const S = G.S, h = S.hero, P = S.pentacle;
+  for (const b of S.bullets) {
+    b.life -= dt;
+    if (b.kind === 'grenade') {
+      b.t += dt;
+      const k = Math.min(1, b.t / b.dur);
+      b.x = b.sx + (b.tx - b.sx) * k; b.y = b.sy + (b.ty - b.sy) * k - Math.sin(k * Math.PI) * 20;
+      if (k >= 1) { b.life = 0; explode(b.tx, b.ty, WEAPONS.grenade, true); }
+      continue;
+    }
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.vx, b.vy) * dt / 3));
+    for (let s = 0; s < steps && b.life > 0; s++) {
+      b.x += b.vx * dt / steps; b.y += b.vy * dt / steps;
+      const tx = Math.floor(b.x / T), ty = Math.floor(b.y / T);
+      if (b.kind === 'spit') {
+        if (!h.dead && Math.hypot(h.x - b.x, h.y - 4 - b.y) < h.r + 2) { damageHero(b.dmg); b.life = 0; hooks.stampBlood(b.x, b.y, 3); }
+        else if (solidShot(tx, ty)) { b.life = 0; hooks.stampBlood(b.x, b.y, 2); }
+        continue;
+      }
+      if (solidShot(tx, ty)) {
+        const d = doorAt(tx, ty);
+        if (d && !d.open) damageDoor(d, b.kind === 'bullet' ? b.dmg : b.kind === 'rocket' ? WEAPONS.rocket.dmg : 60);
+        const bx = b.x - b.vx * dt / steps, by = b.y - b.vy * dt / steps;
+        if (b.kind === 'rocket') explode(bx, by, WEAPONS.rocket, true);
+        if (b.kind === 'plasma') explode(bx, by, WEAPONS.plasma, true);
+        for (let i = 0; i < 2; i++) part(bx, by, '#98a4b8', 30, 0.2);
+        b.life = 0; break;
+      }
+      let hit = hitMobAt(b.x, b.y, b.kind === 'bullet' ? 1 : 3);
+      if (!hit) for (const p of S.portals) if (Math.hypot(p.x - b.x, p.y - b.y) < p.r) { hit = p; break; }
+      if (!hit && !P.destroyed && !P.summoned && Math.hypot(P.x - b.x, P.y - b.y) < 10) hit = P;
+      if (!hit) continue;
+      if (b.kind === 'bullet') {
+        if (hit === P) damagePentacleAt(b.x, b.y, 1, b.dmg);
+        else if (hit.queue) damagePortal(hit, b.dmg);
+        else damageMob(hit, b.dmg, b.vx * 0.06, b.vy * 0.06);
+        b.life = 0;
+      } else if (b.kind === 'rocket') { explode(b.x, b.y, WEAPONS.rocket, true); b.life = 0; }
+      else if (b.kind === 'plasma' && (hit === P || hit.queue || hit.type === 'boss')) { explode(b.x, b.y, WEAPONS.plasma, true); b.life = 0; }
+    }
+    if (b.kind === 'plasma' && b.life > 0) {
+      // le plasma grille tout ce qu'il frôle
+      for (const m of S.mobs) if (!m.dead && Math.abs(m.x - b.x) < 14 && Math.hypot(m.x - b.x, m.y - b.y) < 12) damageMob(m, 400 * dt, 0, 0);
+      if (b.life <= dt) explode(b.x, b.y, WEAPONS.plasma, true);
+    }
+    if (b.kind === 'rocket') part(b.x, b.y, Math.random() < 0.5 ? '#4f5a70' : '#ffb347', 10, 0.4);
+  }
+  S.bullets = S.bullets.filter((b) => b.life > 0);
 }
 
 function part(x, y, c, spd, life, blood = false) {
-  if (S.parts.length > 900) return;
+  const S = G.S;
+  if (S.parts.length > 1200) return;
   const a = Math.random() * 6.28, v = spd * (0.3 + Math.random() * 0.7);
   S.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c, life: life * (0.5 + Math.random() * 0.5), blood });
 }
-function shake(n) { S.shake = Math.max(S.shake, n); }
+export function shake(n) { G.S.shake = Math.max(G.S.shake, n); }
 
 function unlockNext(reason) {
-  if (S.unlocked >= ORDER.length) return;
-  const k = ORDER[S.unlocked++];
+  const S = G.S;
+  if (S.unlocked >= DEMONS.length) return;
+  const k = DEMONS[S.unlocked++];
   S.stock[k] = TYPES[k].start;
   S.unlockT = UNLOCK_EVERY;
   sfx('unlock');
-  toast(`Nouvelle bestiole (grâce à ${reason}) : ${TYPES[k].name} !`, 'good');
-  buildCards();
+  hooks.toast(`Nouveau démon (grâce à ${reason}) : ${TYPES[k].name} !`, 'good');
+  hooks.onCardsChange();
 }
 
-function endGame(win) {
-  S.over = win ? 'win' : 'lose';
-  setTimeout(() => showOver(win), 1400);
+function endLevel(playerWon) {
+  const S = G.S;
+  S.over = playerWon ? 'win' : 'lose';
+  setTimeout(() => hooks.onLevelEnd(playerWon), 1400);
 }
-
-// =====================================================================
-//  Rendu
-// =====================================================================
-function drawSprite(key, x, y, face, anim, flash) {
-  const s = SPR[key];
-  const fi = Math.floor(anim) % s.right.length;
-  const img = flash ? s.flash[fi] : face < 0 ? s.left[fi] : s.right[fi];
-  ctx.drawImage(img, Math.round(x - s.w / 2), Math.round(y - s.h + 2));
-}
-
-function render() {
-  if (!S) return;
-  const sx = S.shake ? Math.round((Math.random() - 0.5) * S.shake) : 0;
-  const sy = S.shake ? Math.round((Math.random() - 0.5) * S.shake) : 0;
-  ctx.setTransform(1, 0, 0, 1, sx, sy);
-  ctx.drawImage(groundC, 0, 0);
-  ctx.drawImage(decalC, 0, 0);
-
-  // portes de la cage
-  for (const [tx, ty] of doorTiles) {
-    const px = tx * T, py = ty * T;
-    if (doorsClosed) {
-      ctx.fillStyle = '#050203'; ctx.fillRect(px, py, T, T);
-      ctx.fillStyle = S.phase === 'prep' ? '#c8161e' : '#7d0f16';
-      for (let i = 1; i < T; i += 3) ctx.fillRect(px + i, py + 1, 1, T - 2);
-      ctx.fillRect(px, py + 2, T, 1); ctx.fillRect(px, py + T - 3, T, 1);
-    } else {
-      ctx.fillStyle = '#16080a'; ctx.fillRect(px, py, T, T);
-      ctx.fillStyle = '#2b1013'; ctx.fillRect(px, py, T, 1); ctx.fillRect(px, py + T - 1, T, 1);
-    }
-  }
-
-  // portails
-  for (const p of S.portals) drawPortal(p);
-
-  // aperçu de placement
-  if (pointer.inside && pointer.type === 'mouse') {
-    const onPortal = portalAt(pointer.x, pointer.y);
-    if (!onPortal) {
-      const ok = !canPlacePortal(pointer.x, pointer.y);
-      ctx.strokeStyle = ok ? 'rgba(255,74,61,0.8)' : 'rgba(120,120,120,0.5)';
-      ctx.beginPath(); ctx.ellipse(Math.round(pointer.x) + 0.5, Math.round(pointer.y) + 0.5, PORTAL.r, PORTAL.r * 0.7, 0, 0, 6.29); ctx.stroke();
-    }
-  }
-
-  // entités triées par profondeur
-  const ents = S.zombies.slice();
-  if (!S.hero.dead) ents.push(S.hero);
-  ents.sort((a, b) => a.y - b.y);
-  for (const e of ents) {
-    if (e === S.hero) drawHero(e);
-    else {
-      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(Math.round(e.x - e.r), Math.round(e.y + 1), Math.round(e.r * 2), 2);
-      const lx = e.lunge > 0 ? e.face * 1 : 0;
-      drawSprite(e.type, e.x + lx, e.y, e.face, e.anim, e.flash > 0 || (e.fuse >= 0 && Math.floor(S.t * 20) % 2));
-      if (e.type === 'tank' && e.hp < e.maxHp) bar(e.x - 6, e.y - SPR.tank.h, 12, e.hp / e.maxHp, '#c8161e');
-    }
-  }
-
-  // projectiles
-  for (const p of S.projs) {
-    if (p.kind === 'fire') {
-      ctx.fillStyle = '#eadbc8'; ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y) - 1, 3, 3);
-      ctx.fillStyle = '#ff4a3d'; ctx.fillRect(Math.round(p.x) - 2, Math.round(p.y), 1, 1); ctx.fillRect(Math.round(p.x) + 2, Math.round(p.y), 1, 1);
-    } else {
-      ctx.fillStyle = '#ff4a3d'; ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y) - 1, 2, 2);
-    }
-  }
-
-  // particules
-  for (const q of S.parts) { ctx.fillStyle = q.c; ctx.fillRect(Math.round(q.x), Math.round(q.y), 1, 1); }
-
-  // effets
-  for (const f of S.fx) {
-    const k = 1 - f.t / f.life;
-    if (f.kind === 'ring' || f.kind === 'boom') {
-      const r = f.r + (f.max - f.r) * k;
-      ctx.strokeStyle = f.kind === 'boom' ? (k < 0.5 ? '#eadbc8' : '#ff4a3d') : f.c;
-      ctx.globalAlpha = 1 - k;
-      ctx.lineWidth = f.kind === 'boom' ? 3 : 1;
-      ctx.beginPath(); ctx.arc(Math.round(f.x), Math.round(f.y), r, 0, 6.29); ctx.stroke();
-      if (f.kind === 'boom' && k < 0.3) { ctx.fillStyle = '#ff4a3d'; ctx.beginPath(); ctx.arc(f.x, f.y, r * 0.7, 0, 6.29); ctx.fill(); }
-      ctx.globalAlpha = 1; ctx.lineWidth = 1;
-    } else if (f.kind === 'whirl') {
-      ctx.strokeStyle = '#eadbc8'; ctx.globalAlpha = f.t / f.life;
-      for (let i = 0; i < 3; i++) {
-        ctx.beginPath(); ctx.arc(f.x, f.y, f.r * (0.6 + i * 0.2), k * 12 + i * 2, k * 12 + i * 2 + 2.5); ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    } else if (f.kind === 'bolt') {
-      ctx.strokeStyle = Math.random() < 0.5 ? '#eadbc8' : '#ff4a3d';
-      ctx.beginPath(); ctx.moveTo(f.x, f.y);
-      for (let i = 1; i < 4; i++) {
-        const t = i / 4;
-        ctx.lineTo(f.x + (f.x2 - f.x) * t + (Math.random() - 0.5) * 6, f.y + (f.y2 - f.y) * t + (Math.random() - 0.5) * 6);
-      }
-      ctx.lineTo(f.x2, f.y2); ctx.stroke();
-    }
-  }
-
-  // nombres flottants
-  for (const t of S.texts) drawText(t.s, Math.round(t.x - t.s.length * 2), Math.round(t.y), t.c);
-
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(vignC, 0, 0);
-  if (S.hero.flash > 0) { ctx.fillStyle = 'rgba(200,22,30,0.08)'; ctx.fillRect(0, 0, W, H); }
-}
-
-function drawHero(h) {
-  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(Math.round(h.x - 4), Math.round(h.y + 1), 8, 2);
-  // halo de lumière autour du héros
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = 'rgba(80,30,20,0.12)';
-  ctx.beginPath(); ctx.arc(h.x, h.y - 3, 16, 0, 6.29); ctx.fill();
-  ctx.globalCompositeOperation = 'source-over';
-  if (h.invuln > 0 && Math.floor(S.t * 15) % 2) return;
-  drawSprite('hero', h.x, h.y, h.face, h.moving ? h.anim : 0, h.flash > 0);
-  if (h.slashT > 0) {
-    ctx.strokeStyle = '#eadbc8';
-    ctx.beginPath(); ctx.arc(h.x, h.y - 3, 12, h.slashA - 1.1, h.slashA + 1.1); ctx.stroke();
-    ctx.strokeStyle = '#ff4a3d';
-    ctx.beginPath(); ctx.arc(h.x, h.y - 3, 10, h.slashA - 0.8, h.slashA + 0.8); ctx.stroke();
-  }
-  bar(h.x - 7, h.y - 15, 14, h.hp / h.maxHp, '#eadbc8');
-}
-
-function drawPortal(p) {
-  const x = Math.round(p.x), y = Math.round(p.y);
-  const lifeK = Math.max(0, p.life / PORTAL.life);
-  const dying = S.phase === 'action' && p.life < 6;
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.fillStyle = `rgba(200,22,30,${0.12 + 0.06 * Math.sin(p.anim * 4)})`;
-  ctx.beginPath(); ctx.arc(x, y, 14, 0, 6.29); ctx.fill();
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = '#000';
-  ctx.beginPath(); ctx.ellipse(x, y, p.r + 1, (p.r + 1) * 0.7, 0, 0, 6.29); ctx.fill();
-  // spirale
-  for (let i = 0; i < 14; i++) {
-    const a = p.anim * 3 + i * 0.9;
-    const rr = (i / 14) * p.r;
-    ctx.fillStyle = p.flash > 0 ? '#ffffff' : i % 3 ? '#c8161e' : '#ff4a3d';
-    ctx.fillRect(Math.round(x + Math.cos(a) * rr), Math.round(y + Math.sin(a) * rr * 0.7), 1, 1);
-  }
-  ctx.strokeStyle = dying && Math.floor(p.anim * 8) % 2 ? '#eadbc8' : '#7d0f16';
-  ctx.beginPath(); ctx.ellipse(x + 0.5, y + 0.5, p.r + 1, (p.r + 1) * 0.7, 0, 0, 6.29); ctx.stroke();
-  // durée de vie (arc) et PV
-  ctx.strokeStyle = '#ff4a3d';
-  ctx.beginPath(); ctx.arc(x + 0.5, y + 0.5, p.r + 4, -Math.PI / 2, -Math.PI / 2 + lifeK * Math.PI * 2); ctx.stroke();
-  if (p.hp < p.maxHp) bar(x - 6, y + 9, 12, p.hp / p.maxHp, '#eadbc8');
-  // contenu
-  if (p.queue.length) drawText(String(p.queue.length), x - String(p.queue.length).length * 2 + 1, y - 14, '#eadbc8');
-  else drawText('0', x - 1, y - 14, '#7d0f16');
-}
-
-function bar(x, y, w, k, c) {
-  x = Math.round(x); y = Math.round(y);
-  ctx.fillStyle = '#000'; ctx.fillRect(x - 1, y - 1, w + 2, 3);
-  ctx.fillStyle = '#3d0a0f'; ctx.fillRect(x, y, w, 1);
-  ctx.fillStyle = c; ctx.fillRect(x, y, Math.max(0, Math.round(w * k)), 1);
-}
-
-// =====================================================================
-//  Entrées
-// =====================================================================
-const pointer = { x: 0, y: 0, inside: false, type: 'mouse' };
-function toLogical(e) {
-  const r = canvas.getBoundingClientRect();
-  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
-}
-function portalAt(x, y) {
-  let best = null, bd = 11;
-  for (const p of S.portals) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
-  return best;
-}
-canvas.addEventListener('pointermove', (e) => { Object.assign(pointer, toLogical(e), { inside: true, type: e.pointerType }); });
-canvas.addEventListener('pointerleave', () => { pointer.inside = false; });
-canvas.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  initAudio();
-  if (!S || S.over || S.paused) return;
-  const { x, y } = toLogical(e);
-  Object.assign(pointer, { x, y, type: e.pointerType });
-  const p = portalAt(x, y);
-  if (p) loadPortal(p, S.selected);
-  else {
-    const np = placePortal(x, y);
-    if (np) loadPortal(np, S.selected);
-  }
-});
-window.addEventListener('keydown', (e) => {
-  if (!S || S.over) return;
-  const n = parseInt(e.key, 10);
-  if (n >= 1 && n <= S.unlocked) selectType(ORDER[n - 1]);
-  if (e.key === ' ') { e.preventDefault(); openDoors(); }
-  if (e.key === 'p' || e.key === 'Escape') togglePause();
-});
-
-// =====================================================================
-//  Interface (DOM)
-// =====================================================================
-const $ = (id) => document.getElementById(id);
-const cardsEl = $('cards');
-const iconCache = {};
-function iconURL(key) {
-  if (iconCache[key]) return iconCache[key];
-  const s = SPR[key];
-  const sc = 4;
-  const [c, x] = mkCanvas(s.w * sc, s.h * sc);
-  x.drawImage(s.right[0], 0, 0, s.w * sc, s.h * sc);
-  return (iconCache[key] = c.toDataURL());
-}
-
-function buildCards() {
-  cardsEl.innerHTML = '';
-  ORDER.forEach((k, i) => {
-    const b = document.createElement('button');
-    b.className = 'card';
-    b.dataset.type = k;
-    if (i < S.unlocked) {
-      const tp = TYPES[k];
-      b.innerHTML = `<img src="${iconURL(k)}" alt=""><span class="nm">${tp.name}</span><span class="cnt"></span><span class="gauge"><i></i></span><span class="key">${i + 1}</span>`;
-      b.title = `${tp.name} — ${tp.desc} (par ${tp.batch})`;
-      b.addEventListener('click', () => { initAudio(); selectType(k); });
-    } else {
-      b.classList.add('locked');
-      b.innerHTML = '<span class="q">?</span><span class="nm">verrouillé</span>';
-      b.disabled = true;
-    }
-    cardsEl.appendChild(b);
-  });
-  refreshHUD();
-}
-
-function selectType(k) {
-  if (ORDER.indexOf(k) >= S.unlocked) return;
-  S.selected = k;
-  refreshHUD();
-}
-
-function refreshHUD() {
-  if (!S) return;
-  const h = S.hero;
-  $('hero-lvl').textContent = `HÉROS NIV ${h.level}`;
-  $('hero-hp').style.width = `${Math.max(0, h.hp / h.maxHp) * 100}%`;
-  $('hero-xp').style.width = `${(h.xp / xpNeed(h.level)) * 100}%`;
-  $('hero-skills').textContent = Object.entries(h.skills).map(([k, l]) => SKILLS[k].name + (l > 1 ? ' ' + l : '')).join(' · ') || 'aucun pouvoir';
-  $('kills').textContent = `☠ ${S.kills}/${WIN_KILLS}`;
-  $('goal').textContent = `niv ${LOSE_LEVEL} = défaite`;
-  let f = '';
-  for (let i = 0; i < FISSURE_MAX; i++) f += i < S.fissures ? '◆' : '◇';
-  $('fissures').textContent = f;
-  $('fissures').title = 'Fissures : charges pour ouvrir un portail';
-  $('portal-count').textContent = `${S.portals.length}/${MAX_PORTALS}`;
-  const next = S.unlocked < ORDER.length ? `nouvelle bestiole ${Math.ceil(S.unlockT)}s` : 'horde complète';
-  $('clock').textContent = next;
-  for (const b of cardsEl.children) {
-    const k = b.dataset.type;
-    b.classList.toggle('sel', k === S.selected);
-    if (b.classList.contains('locked')) continue;
-    const tp = TYPES[k];
-    b.querySelector('.cnt').textContent = `${Math.floor(S.stock[k])}/${tp.cap}`;
-    b.querySelector('.gauge i').style.width = `${(S.stock[k] / tp.cap) * 100}%`;
-    b.classList.toggle('empty', S.stock[k] < 1);
-  }
-  if (S.phase === 'prep') $('prep-text').textContent = `${S.kills ? 'LE HÉROS RESSUSCITE' : 'LE HÉROS EST ENFERMÉ'} — ${Math.ceil(S.prepT)}s`;
-}
-
-function refreshPrepUI() {
-  $('prep').classList.toggle('hidden', S.phase !== 'prep');
-  refreshHUD();
-}
-
-function toast(msg, kind = '') {
-  const el = document.createElement('div');
-  el.className = 'toast ' + kind;
-  el.textContent = msg;
-  const box = $('toasts');
-  box.appendChild(el);
-  while (box.children.length > 4) box.firstChild.remove();
-  setTimeout(() => el.remove(), 2600);
-}
-
-function togglePause(force) {
-  if (!S || S.over) return;
-  S.paused = force !== undefined ? force : !S.paused;
-  $('screen-pause').classList.toggle('hidden', !S.paused);
-}
-
-function showOver(win) {
-  const m = Math.floor(S.t / 60), s = Math.floor(S.t % 60);
-  $('over-title').textContent = win ? 'LE HÉROS EST MORT POUR DE BON' : 'LE HÉROS EST DEVENU UNE LÉGENDE';
-  $('over-title').className = win ? 'win' : 'lose';
-  $('over-stats').innerHTML = `
-    Durée : ${m}m${String(s).padStart(2, '0')}s<br>
-    Morts du héros : ${S.kills}/${WIN_KILLS}<br>
-    Niveau du héros : ${S.hero.level}<br>
-    Bestioles envoyées : ${S.sent}<br>
-    Bestioles massacrées : ${S.slain}<br>
-    Portails brisés par le héros : ${S.portalsBroken}`;
-  $('screen-over').classList.remove('hidden');
-}
-
-// Mise à l'échelle du canvas
-function resize() {
-  const stage = $('stage');
-  const aw = stage.clientWidth, ah = stage.clientHeight;
-  let sc = Math.min(aw / W, ah / H);
-  if (sc >= 2) sc = Math.floor(sc); // échelle entière quand c'est possible : pixels nets
-  canvas.style.width = `${Math.floor(W * sc)}px`;
-  canvas.style.height = `${Math.floor(H * sc)}px`;
-}
-window.addEventListener('resize', resize);
-document.addEventListener('visibilitychange', () => { if (document.hidden) togglePause(true); });
-
-$('btn-play').addEventListener('click', () => {
-  initAudio();
-  $('screen-title').classList.add('hidden');
-  newGame();
-  resize();
-});
-$('btn-again').addEventListener('click', () => { $('screen-over').classList.add('hidden'); newGame(); });
-$('btn-release').addEventListener('click', () => { initAudio(); openDoors(); });
-$('btn-pause').addEventListener('click', () => togglePause());
-$('btn-resume').addEventListener('click', () => togglePause(false));
-$('btn-quit').addEventListener('click', () => { togglePause(false); S = null; $('screen-title').classList.remove('hidden'); });
-$('btn-mute').addEventListener('click', (e) => { e.currentTarget.textContent = toggleMute() ? 'SON : NON' : 'SON : OUI'; });
-
-// Installation PWA
-let installEvt = null;
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('btn-install').classList.remove('hidden'); });
-$('btn-install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('btn-install').classList.add('hidden'); });
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
-
-// =====================================================================
-//  Boucle principale (pas fixe)
-// =====================================================================
-const STEP = 1 / 60;
-let acc = 0, lastT = performance.now(), hudT = 0;
-function frame(now) {
-  const dt = Math.min(0.1, (now - lastT) / 1000);
-  lastT = now;
-  acc += dt;
-  while (acc >= STEP) { update(STEP); acc -= STEP; }
-  hudT -= dt;
-  if (hudT <= 0 && S) { hudT = 0.1; refreshHUD(); }
-  render();
-  requestAnimationFrame(frame);
-}
-
-buildSprites();
-buildMap();
-renderGround();
-resize();
-requestAnimationFrame(frame);
-
-// Accès de débogage / tests automatisés
-window.__horde = {
-  get state() { return S; },
-  newGame, openDoors, placePortal, loadPortal, selectType, TYPES,
-  sim(seconds) { for (let i = 0; i < seconds * 60; i++) update(STEP); },
-};

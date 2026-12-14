@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#0a0304">
+  <meta name="theme-color" content="#050814">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Hack'n slash inversé : vous êtes la horde, abattez le héros.">
+  <meta name="description" content="Hack'n slash inversé : vous êtes l'invasion démoniaque, arrêtez le slayer.">
   <title>HORDE</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
@@ -16,63 +16,85 @@
 <body>
   <div id="app">
     <header id="hud-top">
+      <span id="lvl-name" class="lvl"></span>
       <div class="hero-box">
-        <span id="hero-lvl">HÉROS NIV 1</span>
+        <span id="hero-lvl">SLAYER NIV 1</span>
         <div class="bars">
           <div class="bar hp"><i id="hero-hp"></i></div>
           <div class="bar xp"><i id="hero-xp"></i></div>
         </div>
-        <span id="hero-skills"></span>
+        <span id="hero-weapons"></span>
       </div>
       <div class="mid">
-        <span id="kills" title="Morts du héros">☠ 0/5</span>
-        <span id="goal"></span>
-        <span class="sep">|</span>
+        <span title="Vies du slayer : tue-le 3 fois">VIES <b id="lives"></b></span>
+        <span title="Âmes sacrifiées sur le grand pentacle">RITUEL <b id="ritual"></b></span>
         <span title="Fissures : charges pour ouvrir un portail">FISSURES <b id="fissures"></b></span>
         <span title="Portails actifs">PORTAILS <b id="portal-count"></b></span>
-        <span class="sep">|</span>
         <span id="clock"></span>
       </div>
+      <button id="btn-help2" aria-label="Aide">?</button>
       <button id="btn-pause" aria-label="Pause">II</button>
     </header>
 
     <main id="stage">
       <canvas id="game"></canvas>
-      <div id="prep" class="hidden">
-        <div id="prep-text"></div>
-        <div class="hint">Touche l'arène pour ouvrir un portail, touche un portail pour le remplir.</div>
-        <button id="btn-release">OUVRIR LES PORTES ▶</button>
+      <div id="banner" class="hidden">
+        <div id="banner-text"></div>
+        <div class="hint">Prépare l'accueil : ouvre des portails, convertis les humains, poste tes essaims.</div>
+        <button id="btn-release">LÂCHER LE SLAYER ▶</button>
       </div>
       <div id="toasts"></div>
+      <div id="hint"></div>
     </main>
 
-    <footer id="cards"></footer>
+    <footer id="bar">
+      <div id="cmds">
+        <button id="cmd-orders" title="Mode ordres (Échap)">✋<small>ORDRES</small></button>
+        <button id="cmd-attack" title="Attaquer le slayer (F)">⚔<small>ATTAQUE</small></button>
+        <button id="cmd-hold" title="Embuscade sur place (G)">⏸<small>ATTENTE</small></button>
+        <button id="cmd-split" title="Diviser l'essaim (X)">✂<small>DIVISER</small></button>
+        <button id="cmd-all" title="Tous les démons (T)">▣<small>TOUS</small></button>
+        <button id="cmd-box" title="Glisser pour sélectionner au cadre (tactile)">⬚<small>CADRE</small></button>
+        <button id="cmd-center" title="Centrer sur le slayer (C)">◎<small>SLAYER</small></button>
+      </div>
+      <div id="boss-cmds" class="hidden">
+        <button id="boss-select" title="Sélectionner le boss (B)">☠<small>BOSS</small><span class="bar boss"><i id="boss-hp"></i></span></button>
+        <button id="boss-charge">CHARGE<small>R</small></button>
+        <button id="boss-invocation">INVOCATION<small>E</small></button>
+      </div>
+      <div id="cards"></div>
+    </footer>
   </div>
 
   <section id="screen-title" class="screen">
     <h1>HORDE</h1>
-    <p class="tag">Pour une fois, c'est vous les monstres.</p>
-    <ul class="rules">
-      <li>Le héros est enfermé dans sa cage au centre de l'arène. Profitez-en.</li>
-      <li><b>Choisissez une bestiole</b> en bas, puis <b>touchez l'arène</b> pour ouvrir un portail chargé de cette bestiole.</li>
-      <li><b>Touchez un portail</b> pour y ajouter d'autres bestioles. Vos jauges se remplissent avec le temps.</li>
-      <li>Ouvrir un portail coûte une <b>fissure</b> ◆. Les portails s'effondrent au bout de 35 s, pleins ou vides.</li>
-      <li>Le héros gagne de l'XP en tuant vos bestioles et surtout en <b>brisant vos portails</b>.</li>
-      <li>Chaque mort du héros vous offre une nouvelle bestiole. Il ressuscite… plus fort.</li>
-      <li><b>Victoire</b> : tuez-le 5 fois. <b>Défaite</b> : il atteint le niveau 12.</li>
-    </ul>
+    <p class="tag">La ville est envahie. Un slayer est envoyé pour nettoyer.<br><b>Vous êtes l'invasion.</b></p>
+    <div id="level-list"></div>
     <div class="row">
-      <button id="btn-play" class="big">JOUER</button>
+      <button id="btn-help">COMMENT JOUER</button>
       <button id="btn-install" class="hidden">INSTALLER</button>
     </div>
-    <p class="keys">Clavier : 1-5 bestioles · Espace ouvre les portes · P pause</p>
+  </section>
+
+  <section id="screen-help" class="screen hidden">
+    <h2>COMMENT JOUER</h2>
+    <ul class="rules">
+      <li>Le <b>slayer</b> traverse le niveau de l'entrée jusqu'à la sortie en enfonçant les portes blindées. Il gagne des niveaux et de nouvelles armes.</li>
+      <li>Pour sortir, il doit <b>briser le grand pentacle</b> gravé dans le niveau… ou <b>tuer le boss</b> s'il a été invoqué.</li>
+      <li><b>Portails</b> : choisis un démon en bas, touche le sol pour ouvrir un mini-pentacle (1 fissure ◆), touche-le pour le remplir. Il s'effondre au bout de 40 s.</li>
+      <li><b>Humains</b> : touche-les pour les convertir en possédés. Amène 8 possédés sur le grand pentacle pour invoquer le boss, que tu contrôles ensuite.</li>
+      <li><b>Essaims</b> : touche un démon pour sélectionner son essaim. Touche le sol pour le poster en embuscade, le slayer pour attaquer. ATTENTE, ATTAQUE, DIVISER en bas.</li>
+      <li>Les démons passent par les conduits : <b>les portes ne les arrêtent pas</b>. Profite-en pour prendre de l'avance.</li>
+      <li><b>Caméra</b> : glisse le doigt sur la carte, touche la minicarte, ou ◎ pour retrouver le slayer.</li>
+      <li><b>Victoire</b> : tue le slayer 3 fois. <b>Défaite</b> : il franchit la sortie.</li>
+    </ul>
+    <p class="keys">Clavier : ZQSD/flèches caméra · 1-5 portails · F attaque · G attente · X diviser · T tous · C slayer · B/R/E boss · clic droit déplacer · glisser = cadre</p>
+    <div class="row"><button id="btn-help-close" class="big">COMPRIS</button></div>
   </section>
 
   <section id="screen-pause" class="screen hidden">
     <h2>PAUSE</h2>
-    <div class="row">
-      <button id="btn-resume" class="big">REPRENDRE</button>
-    </div>
+    <div class="row"><button id="btn-resume" class="big">REPRENDRE</button></div>
     <div class="row">
       <button id="btn-mute">SON : OUI</button>
       <button id="btn-quit">ABANDONNER</button>
@@ -81,10 +103,15 @@
 
   <section id="screen-over" class="screen hidden">
     <h2 id="over-title"></h2>
+    <p id="over-sub" class="tag"></p>
     <p id="over-stats"></p>
-    <div class="row"><button id="btn-again" class="big">REJOUER</button></div>
+    <div class="row">
+      <button id="btn-next" class="big hidden"></button>
+      <button id="btn-again" class="big">REJOUER</button>
+      <button id="btn-menu">MENU</button>
+    </div>
   </section>
 
-  <script type="module" src="js/game.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

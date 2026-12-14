@@ -1,87 +1,89 @@
-# HORDE — pour une fois, c'est vous les monstres
+# HORDE — vous êtes l'invasion
 
 Un hack'n slash inversé, jouable en PWA (mobile et bureau, hors ligne).
-Le héros, piloté par l'IA, découpe des hordes entières. Vous, vous **êtes** la horde :
-vous ouvrez des portails, vous les remplissez de bestioles et vous essayez de l'abattre
-avant qu'il ne devienne une légende.
+La ville est envahie par les démons. Un **slayer** surarmé est envoyé pour nettoyer.
+Vous, vous êtes l'invasion : ouvrez des portails, convertissez les humains,
+manœuvrez vos essaims et invoquez le boss du niveau pour l'arrêter.
 
-## Lancer le jeu
+Jouer : **https://lekstonjm.github.io/zombies/**
+
+## Lancer en local
 
 ```bash
-npm start          # sert le dossier sur http://localhost:8080
+npm start          # http://localhost:8080
 # ou : python3 -m http.server 8080
 ```
 
-Ouvrir l'adresse dans un navigateur. Sur mobile, « Ajouter à l'écran d'accueil » installe le jeu
-(plein écran, paysage, hors ligne grâce au service worker). Il n'y a aucune dépendance ni étape de build.
+Aucune dépendance, aucune étape de build. Chaque push sur `main` republie le jeu
+(GitHub Actions → GitHub Pages).
 
-## Comment on joue
+## Le principe
 
-- **Choisir une bestiole** (cartes en bas, ou touches 1 à 5).
-- **Toucher l'arène** : ouvre un portail chargé d'un paquet de cette bestiole (coûte une **fissure** ◆).
-- **Toucher un portail** : y ajoute un paquet de la bestiole sélectionnée. On peut mélanger les types.
-- Les **jauges** de bestioles se remplissent avec le temps ; les fissures se rechargent (1 toutes les 10 s, 3 max).
-- Un portail crache son contenu puis **s'effondre au bout de 35 s**, plein ou vide.
-- Le héros gagne de l'XP en tuant vos bestioles et surtout en **brisant vos portails** (+ compétences).
-- **Chaque mort du héros** débloque une nouvelle bestiole (et une autre toutes les 75 s).
-- **Victoire** : tuer le héros 5 fois. **Défaite** : il atteint le niveau 12.
+- Chaque niveau est un **labyrinthe**. Le slayer entre d'un côté et doit sortir de l'autre,
+  en **enfonçant les portes blindées** qui séparent les zones.
+- La sortie est scellée par le **grand pentacle** gravé quelque part dans le niveau :
+  le slayer doit le **briser**… ou **tuer le boss** si vous l'avez invoqué.
+- Il gagne de l'expérience en tuant vos démons et en détruisant vos portails, et débloque
+  ses armes avec les niveaux : fusil à pompe, grenades, ruée, sulfateuse, lance-roquettes, gros canon.
+- Il a **3 vies**. À chaque mort, il revient au dernier point de passage (la dernière porte enfoncée),
+  et vous débloquez un nouveau démon.
+- **Victoire** : tuer le slayer 3 fois. **Défaite** : il franchit la sortie.
 
-| Bestiole  | Rôle |
-|-----------|------|
-| Marcheur  | Lent, pas cher, arrive en masse. La chair à canon. |
-| Coureur   | Très rapide, fragile. Harcèle et oblige le héros à se retourner. |
-| Bombeur   | Explose au contact du héros… et blesse aussi vos bestioles. |
-| Tank      | Énorme, encaisse, bloque physiquement le héros. |
-| Cracheur  | Reste à distance et crache de l'acide. |
+### Vos armes
 
-Pouvoirs du héros, appris au fil des niveaux : Boule de feu (vise les portails), Tourbillon,
-Chaîne d'éclairs, Nova sacrée, Charge. Il boit aussi une potion quand il est en danger,
-et sort de sa cage avec une onde de résurrection qui repousse la horde.
+| | |
+|---|---|
+| **Portails** | Mini-pentacles qui vomissent des démons. Choisir un démon en bas, toucher le sol (1 fissure ◆), toucher le portail pour le remplir. Ils s'effondrent au bout de 40 s. Interdit trop près du slayer ou dans son champ de vision. |
+| **Humains** | Patients, soignants et visiteurs neutres. Toucher un humain le convertit en **possédé**. |
+| **Rituel** | Amener 8 possédés sur le grand pentacle invoque le **boss** du niveau, que vous contrôlez (CHARGE, INVOCATION). Les âmes suivantes le soignent. |
+| **Essaims** | Toucher un démon sélectionne son essaim. Toucher le sol = embuscade à cet endroit (ils attaquent quand le slayer passe). Toucher le slayer = attaque. Boutons ATTAQUE / ATTENTE / DIVISER / TOUS / CADRE. |
+| **Conduits** | Les démons passent par les conduits : **les portes blindées ne les arrêtent pas**. |
 
-## Choix de design : phases séparées ou temps réel ?
+Démons : Rampant (masse), Traqueur (rapide), Kamikaze (explose, alliés compris),
+Mastodonte (blindé, bloque le passage), Cracheur (à distance).
 
-Choix retenu : **un hybride**. Une vraie préparation au début et à chaque résurrection,
-puis du temps réel où l'on continue à agir.
+### Contrôles
 
-1. **Préparation** (25 s au début, 12 s après chaque mort) : le héros tourne en rond dans sa cage,
-   portes fermées. Les portails posés pendant ce temps se chargent mais ne crachent rien et
-   ne vieillissent pas. On planifie l'embuscade, et on peut ouvrir les portes plus tôt.
-2. **Action** : les portes s'ouvrent, la horde déferle. On peut **toujours** poser et recharger
-   des portails pendant le combat : la gestion des ressources reste au cœur du jeu en temps réel.
-3. Le héros meurt : récompense, nouvelle bestiole, et il ressuscite dans sa cage. Retour en 1.
+- **Tactile** : glisser = déplacer la caméra (ou sélection au cadre avec ⬚), toucher la minicarte pour s'y rendre, ◎ pour retrouver le slayer.
+- **Clavier / souris** : ZQSD/WASD/flèches caméra · glisser = sélection au cadre · clic droit = déplacer ·
+  1-5 portails · F attaque · G attente · X diviser · T tous · C slayer · B/R/E boss · Échap · P pause.
 
-Pourquoi ce choix :
-- Des phases strictement séparées (tower defense classique) rendent la phase d'action passive :
-  on regarde le massacre sans rien faire. C'est l'inverse de « énervé ».
-- Le tout temps réel sans pause devient vite illisible : on n'a jamais le temps de penser à un
-  combo (tank devant, bombeurs derrière, cracheurs sur les flancs).
-- L'hybride donne un rythme tension / respiration, et la cage-prison est un élément
-  de mise en scène fort : on voit le héros enfermé, on prépare son piège, les grilles s'ouvrent.
+## Niveaux
 
-## Structure
+1. **L'Hôpital** (bleu nuit) : hall d'accueil → chambres → salles d'examen → cantine → bloc opératoire
+   → morgue (grand pentacle) → urgences (sortie). Pharmacie cachée et radiologie : un raccourci
+   aux portes très épaisses, que le slayer évite mais où les démons circulent librement.
+   Boss : **le Chirurgien**.
+2. **La Ville** : à venir.
+3. **La Base militaire** : à venir.
+
+## Structure du code
 
 ```
-index.html            interface (HUD, cartes, écrans)
-style.css             DA rouge et noir
-js/game.js            moteur : carte, IA du héros, horde, portails, rendu, interface
-js/sprites.js         sprites pixel art (texte → pixels), palette
-js/audio.js           effets sonores synthétisés (WebAudio, aucun fichier)
-sw.js                 service worker (hors ligne)
-manifest.webmanifest  manifeste PWA
-tools/make-icons.mjs  génère les icônes PNG depuis les sprites (npm run icons)
+index.html            interface (HUD, commandes, écrans)
+style.css             DA rouge / noir / bleu nuit
+js/main.js            point d'entrée et boucle de jeu
+js/config.js          TOUT l'équilibrage (démons, armes, portails, rituel…)
+js/levels.js          construction des niveaux pièce par pièce
+js/game.js            logique : slayer (IA), essaims, humains, rituel, boss, projectiles
+js/map.js             grille, collisions, ligne de vue, cheminement (BFS / Dijkstra)
+js/render.js          rendu pixel art, éclairages, minicarte
+js/ui.js              HUD, entrées tactiles / souris / clavier
+js/sprites.js         sprites pixel art (texte → pixels) et palette
+js/audio.js           effets sonores synthétisés (WebAudio)
+sw.js                 service worker (hors ligne) : incrémenter VERSION à chaque publication
+tools/make-icons.mjs  génère les icônes PNG (npm run icons)
 ```
 
-Tout l'équilibrage est regroupé en haut de `js/game.js` (`TYPES`, `PORTAL`, `SKILLS`,
-`WIN_KILLS`, `LOSE_LEVEL`…). Pour tester l'équilibrage, la console du navigateur expose
-`__horde.sim(secondes)`, qui fait avancer la simulation instantanément.
+### Ajouter un niveau
 
-Après une modification, incrémenter `VERSION` dans `sw.js` pour que les joueurs
-qui ont installé le jeu reçoivent la mise à jour.
+Dans `js/levels.js`, écrire une fonction qui construit le niveau avec les outils du constructeur
+(`carve` pour creuser une pièce, `wall`, `door` pour une porte blindée avec ses points de vie,
+`furn` pour le mobilier, `human`, `medkit`, `light`, `label`, `exit`), définir `start`, `pentacle`,
+`boss` et la palette `colors`, puis la référencer dans `LEVELS`.
 
-## Pistes pour la suite
+### Tester l'équilibrage
 
-- Plusieurs arènes (cimetière, crypte, village en flammes) et plusieurs héros (paladin, nécromancien repenti…).
-- Arbre de mutations entre les parties (bestioles plus résistantes, portails plus solides…).
-- Modificateurs de portail : « portail lent mais blindé », « portail-piège qui explose quand le héros le brise ».
-- Boss du joueur (une abomination à débloquer) et boss du héros (forme ultime au niveau 10).
-- Musique, vraie police pixel, effets de lumière.
+La logique ne dépend pas du navigateur : on peut simuler des parties sous Node
+(`import { startLevel, update } from './js/game.js'`). Dans le navigateur, la console expose
+`__horde.sim(secondes)`.

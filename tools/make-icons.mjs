@@ -41,13 +41,13 @@ function png(size, px) {
 }
 
 function icon(size, fill) {
-  const frames = SPRITES.walker;
+  const frames = SPRITES.rampant;
   const f = frames[0];
   const { w, h } = spriteSize(frames);
   const box = Math.max(w, h) + 2;
   const scale = Math.floor((size * fill) / box);
   const ox = Math.floor((size - w * scale) / 2), oy = Math.floor((size - h * scale) / 2);
-  const bg = hex('#0c0405'), glow = hex('#3d0a0f');
+  const bg = hex("#050814"), glow = hex("#3d0a0f");
   return png(size, (x, y) => {
     const sx = Math.floor((x - ox) / scale), sy = Math.floor((y - oy) / scale);
     if (sx >= 0 && sy >= 0 && sy < h && x >= ox && y >= oy) {

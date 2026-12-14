@@ -47,7 +47,7 @@ function noise(dur, vol = 0.1, freq = 800) {
 }
 
 // Limite la fréquence d'un même son pour éviter la bouillie sonore.
-const MIN_GAP = { hit: 0.05, kill: 0.06, slash: 0.08, spit: 0.1 };
+const MIN_GAP = { hit: 0.05, kill: 0.06, slash: 0.08, spit: 0.1, minigun: 0.06, doorHit: 0.15, boom: 0.05, select: 0.05 };
 
 export function sfx(name) {
   if (!ac || muted) return;
@@ -73,6 +73,19 @@ export function sfx(name) {
     case 'unlock': tone(150, 0.2, 'sawtooth', 0.06); setTimeout(() => tone(100, 0.4, 'sawtooth', 0.06), 150); break;
     case 'door': tone(70, 0.5, 'square', 0.07, 40); noise(0.4, 0.08, 500); break;
     case 'deny': tone(120, 0.12, 'square', 0.04); break;
+    case 'shotgun': noise(0.18, 0.16, 2500); tone(90, 0.12, 'square', 0.05, -40); break;
+    case 'minigun': noise(0.04, 0.06, 4000); break;
+    case 'grenade': tone(500, 0.1, 'triangle', 0.03, -200); break;
+    case 'rocket': noise(0.3, 0.07, 1500); tone(200, 0.3, 'sawtooth', 0.03, -120); break;
+    case 'plasma': tone(150, 0.6, 'sawtooth', 0.08, 900); break;
+    case 'doorHit': tone(70, 0.06, 'square', 0.04); noise(0.05, 0.05, 600); break;
+    case 'doorBreak': noise(0.6, 0.25, 1200); tone(50, 0.5, 'square', 0.08, -20); break;
+    case 'convert': tone(200, 0.5, 'sawtooth', 0.05, -150); tone(203, 0.5, 'square', 0.03, -140); break;
+    case 'soul': tone(800, 0.3, 'sine', 0.05, -600); break;
+    case 'ritual': tone(55, 1.5, 'sawtooth', 0.1, 30); noise(1.2, 0.15, 400); break;
+    case 'roar': tone(80, 0.8, 'sawtooth', 0.1, -40); noise(0.7, 0.15, 700); break;
+    case 'select': tone(900, 0.04, 'square', 0.02); break;
+    case 'order': tone(600, 0.06, 'square', 0.03, 200); break;
     case 'potion': tone(500, 0.2, 'sine', 0.05, 400); break;
   }
 }

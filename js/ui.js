@@ -133,6 +133,7 @@ const ptr = { down: false, id: null, sx: 0, sy: 0, lx: 0, ly: 0, button: 0, type
 
 function toView(e) {
   const r = canvas.getBoundingClientRect();
+  if (rotated) return { x: (e.clientY - r.top) / r.height * VW, y: (r.right - e.clientX) / r.width * VH };
   return { x: (e.clientX - r.left) / r.width * VW, y: (e.clientY - r.top) / r.height * VH };
 }
 const toWorld = (v) => camToWorld(v.x, v.y);
@@ -338,6 +339,7 @@ export function showTitle() {
 
 export function launch(i) {
   initAudio();
+  lockLandscape();
   $('screen-title').classList.add('hidden');
   $('screen-over').classList.add('hidden');
   startLevel(i);
@@ -381,7 +383,27 @@ $('btn-help2').addEventListener('click', () => { togglePause(true); $('screen-he
 $('btn-help-close').addEventListener('click', () => $('screen-help').classList.add('hidden'));
 
 // ---------- Mise à l'échelle ----------
+// Paysage forcé : en portrait sur un écran tactile, le jeu est pivoté de 90°.
+let rotated = false;
+const coarse = window.matchMedia('(pointer: coarse)');
+function applyOrientation() {
+  const w = window.innerWidth, h = window.innerHeight;
+  rotated = coarse.matches && h > w;
+  document.body.classList.toggle('rotated', rotated);
+  document.documentElement.style.setProperty('--rot-w', `${h}px`);
+  document.documentElement.style.setProperty('--rot-h', `${w}px`);
+}
+// Sur Android, plein écran + verrouillage paysage au lancement d'une partie
+function lockLandscape() {
+  if (!coarse.matches) return;
+  const el = document.documentElement;
+  const lock = () => screen.orientation?.lock?.('landscape').catch(() => {});
+  if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(lock, () => {});
+  else lock();
+}
+
 export function resize() {
+  applyOrientation();
   const stage = $('stage');
   const aw = stage.clientWidth, ah = stage.clientHeight;
   let sc = Math.min(aw / VW, ah / VH);
@@ -390,6 +412,7 @@ export function resize() {
   canvas.style.height = `${Math.floor(VH * sc)}px`;
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 200));
 
 // Installation PWA
 let installEvt = null;

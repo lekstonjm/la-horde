@@ -1,6 +1,6 @@
 // Service worker : met le jeu en cache pour jouer hors ligne.
 // Incrémenter VERSION à chaque publication pour forcer la mise à jour.
-const VERSION = 'horde-v2';
+const VERSION = 'horde-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './manifest.webmanifest',
   './js/main.js',
   './js/game.js',
+  './js/gore.js',
   './js/config.js',
   './js/state.js',
   './js/map.js',

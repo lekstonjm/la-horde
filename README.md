@@ -42,11 +42,14 @@ Aucune dépendance, aucune étape de build. Chaque push sur `main` republie le j
 Démons : Rampant (masse), Traqueur (rapide), Kamikaze (explose, alliés compris),
 Mastodonte (blindé, bloque le passage), Cracheur (à distance).
 
+Gore : chaque démon abattu projette un cône de sang et de viscères dans le sens du tir ; les morceaux
+rebondissent, roulent en laissant une traînée puis restent incrustés au sol (`js/gore.js`).
+
 ### Contrôles
 
-- **Tactile** : glisser = déplacer la caméra (ou sélection au cadre avec ⬚), toucher la minicarte pour s'y rendre, ◎ pour retrouver le slayer.
+- **Tactile** : glisser = déplacer la caméra (ou sélection au cadre avec ⬚), toucher la minicarte pour s'y rendre, pincer à deux doigts = zoom ×1/×2/×3, 🔍 change le zoom, ◎ = la caméra suit le slayer (un glissement la libère).
 - **Clavier / souris** : ZQSD/WASD/flèches caméra · glisser = sélection au cadre · clic droit = déplacer ·
-  1-5 portails · F attaque · G attente · X diviser · T tous · C slayer · B/R/E boss · Échap · P pause.
+  1-5 portails · F attaque · G attente · X diviser · T tous · C suivre le slayer · molette ou +/- zoom · B/R/E boss · Échap · P pause.
 
 ## Niveaux
 

@@ -1,7 +1,8 @@
 // Point d'entrée : branche la logique, le rendu et l'interface, puis lance la boucle.
 import { G } from './state.js';
 import { update, hooks, startLevel, placePortal, loadPortal, orderMove, orderAttack, selectAll, convertHuman, skipArrival } from './game.js';
-import { buildSprites, render, stampBlood, stampCorpse } from './render.js';
+import { buildSprites, render, stampBlood, stampCorpse, splat, bakeGib, followCam, mkCanvas } from './render.js';
+import { goreHooks, buildGibSprites } from './gore.js';
 import { buildCards, refreshHUD, toast, showOver, showTitle, onLevelLoaded, panKeys, resize } from './ui.js';
 
 Object.assign(hooks, {
@@ -10,7 +11,10 @@ Object.assign(hooks, {
   onLevelEnd: showOver,
 });
 
+Object.assign(goreHooks, { splat, bakeGib });
+
 buildSprites();
+buildGibSprites(mkCanvas);
 showTitle();
 resize();
 
@@ -22,6 +26,7 @@ function frame(now) {
   acc += dt;
   while (acc >= STEP) { update(STEP); acc -= STEP; }
   panKeys(dt);
+  followCam(dt);
   hudT -= dt;
   if (hudT <= 0 && G.S) { hudT = 0.1; refreshHUD(); }
   render();

@@ -2,6 +2,7 @@
 //  Rendu : niveau, entités, effets, minicarte.
 // =====================================================================
 import { T, VW, VH, PORTAL, TYPES, RITUAL } from './config.js';
+import { GIB_SPRITES } from './gore.js';
 import { G } from './state.js';
 import { PAL, SPRITES, spriteSize } from './sprites.js';
 import { WALL, DOOR, FURN, EXIT, DECO } from './levels.js';
@@ -209,13 +210,65 @@ export function stampCorpse(m) {
   dctx.globalAlpha = 1;
 }
 
+// Gore : traînée de sang directionnelle incrustée dans le décor
+export function splat(x, y, angle, size, pool) {
+  if (!dctx) return;
+  if (pool) {
+    for (let i = 0; i < size * 6; i++) {
+      const r = Math.random() * size, a = Math.random() * 6.29;
+      dctx.fillStyle = Math.random() < 0.6 ? 'rgba(90,8,14,0.9)' : 'rgba(130,12,20,0.85)';
+      dctx.fillRect((x + Math.cos(a) * r * 1.3) | 0, (y + 2 + Math.sin(a) * r * 0.7) | 0, 2, 1);
+    }
+    return;
+  }
+  const len = Math.max(1, Math.round(size * (1 + Math.random() * 2)));
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  for (let i = 0; i < len; i++) {
+    dctx.fillStyle = i === 0 ? 'rgba(150,14,22,0.9)' : Math.random() < 0.5 ? 'rgba(110,10,18,0.8)' : 'rgba(80,6,12,0.75)';
+    const w = i === 0 && size > 1.5 ? 2 : 1;
+    dctx.fillRect((x + ca * i) | 0, (y + sa * i) | 0, w, w);
+  }
+  if (size > 2 && Math.random() < 0.5) { // petites gouttes satellites
+    dctx.fillStyle = 'rgba(120,10,18,0.8)';
+    dctx.fillRect((x + ca * (len + 2) + (Math.random() - 0.5) * 3) | 0, (y + sa * (len + 2) + (Math.random() - 0.5) * 3) | 0, 1, 1);
+  }
+}
+export function bakeGib(g) {
+  if (!dctx) return;
+  const img = GIB_SPRITES[g.mat][g.spr][g.rot];
+  dctx.globalAlpha = 0.9;
+  dctx.drawImage(img, Math.round(g.x - img.width / 2), Math.round(g.y - img.height / 2));
+  dctx.globalAlpha = 1;
+}
+
 // ---------- Caméra ----------
+export const ZOOMS = [1, 2, 3];
+const vw = () => VW / G.cam.z, vh = () => VH / G.cam.z;
 export function clampCam() {
   const L = G.L;
-  G.cam.x = Math.max(-20, Math.min(L.w * T - VW + 20, G.cam.x));
-  G.cam.y = Math.max(-20, Math.min(L.h * T - VH + 20, G.cam.y));
+  const m = 20 / G.cam.z;
+  G.cam.x = Math.max(-m, Math.min(L.w * T - vw() + m, G.cam.x));
+  G.cam.y = Math.max(-m, Math.min(L.h * T - vh() + m, G.cam.y));
 }
-export function centerOn(x, y) { G.cam.x = x - VW / 2; G.cam.y = y - VH / 2; clampCam(); }
+export function centerOn(x, y) { G.cam.x = x - vw() / 2; G.cam.y = y - vh() / 2; clampCam(); }
+// zoom en gardant le point écran (sx, sy) fixe
+export function setZoom(z, sx = VW / 2, sy = VH / 2) {
+  z = Math.max(1, Math.min(3, z));
+  const wx = G.cam.x + sx / G.cam.z, wy = G.cam.y + sy / G.cam.z;
+  G.cam.z = z;
+  G.cam.x = wx - sx / z; G.cam.y = wy - sy / z;
+  clampCam();
+}
+export function toWorld(sx, sy) { return { x: G.cam.x + sx / G.cam.z, y: G.cam.y + sy / G.cam.z }; }
+// caméra qui suit le slayer en douceur
+export function followCam(dt) {
+  const S = G.S;
+  if (!G.cam.follow || !S || !S.hero) return;
+  const tx = S.hero.x - vw() / 2, ty = S.hero.y - vh() / 2;
+  const k = 1 - Math.exp(-5 * dt);
+  G.cam.x += (tx - G.cam.x) * k; G.cam.y += (ty - G.cam.y) * k;
+  clampCam();
+}
 
 // Minicarte : coin haut droit de la vue
 export const MINI = { x: VW - 0, y: 0, scale: 1 };
@@ -237,7 +290,7 @@ function bar(x, y, w, k, c) {
   ctx.fillStyle = '#3d0a0f'; ctx.fillRect(x, y, w, 1);
   ctx.fillStyle = c; ctx.fillRect(x, y, Math.max(0, Math.round(w * k)), 1);
 }
-const inView = (x, y, m = 30) => x > G.cam.x - m && x < G.cam.x + VW + m && y > G.cam.y - m && y < G.cam.y + VH + m;
+const inView = (x, y, m = 30) => x > G.cam.x - m && x < G.cam.x + vw() + m && y > G.cam.y - m && y < G.cam.y + vh() + m;
 
 function pentagram(cx, cy, r, rot, color, width = 1) {
   ctx.strokeStyle = color; ctx.lineWidth = width;
@@ -258,10 +311,11 @@ export function render() {
   const t = S.t;
   const shx = S.shake ? Math.round((Math.random() - 0.5) * S.shake) : 0;
   const shy = S.shake ? Math.round((Math.random() - 0.5) * S.shake) : 0;
-  const cx = Math.round(G.cam.x), cy = Math.round(G.cam.y);
+  const z = G.cam.z;
+  const cx = Math.round(G.cam.x * z), cy = Math.round(G.cam.y * z);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = L.colors.bg; ctx.fillRect(0, 0, VW, VH);
-  ctx.setTransform(1, 0, 0, 1, -cx + shx, -cy + shy);
+  ctx.setTransform(z, 0, 0, z, -cx + shx * z, -cy + shy * z);
   ctx.drawImage(levelC, 0, 0);
   ctx.drawImage(decalC, 0, 0);
 
@@ -419,6 +473,22 @@ export function render() {
     }
   }
 
+  // gore : gouttes en vol et morceaux (ombre au sol + objet en hauteur)
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  for (const g of S.gibs) if (g.z > 0.5 && inView(g.x, g.y, 5)) ctx.fillRect(Math.round(g.x) - 1, Math.round(g.y), 2, 1);
+  for (const g of S.gibs) {
+    if (!inView(g.x, g.y, 5)) continue;
+    const img = GIB_SPRITES[g.mat][g.spr][g.rot];
+    ctx.drawImage(img, Math.round(g.x - img.width / 2), Math.round(g.y - g.z - img.height / 2));
+  }
+  for (const d of S.drops) {
+    if (!inView(d.x, d.y, 5)) continue;
+    ctx.fillStyle = d.c;
+    const s = d.big ? 2 : 1;
+    ctx.fillRect(Math.round(d.x), Math.round(d.y - d.z), s, s);
+    if (d.vz > 0 || d.z > 4) ctx.fillRect(Math.round(d.x - d.vx * 0.012), Math.round(d.y - d.z + d.vz * 0.012), 1, 1);
+  }
+
   // particules
   for (const q of S.parts) { if (inView(q.x, q.y, 5)) { ctx.fillStyle = q.c; ctx.fillRect(Math.round(q.x), Math.round(q.y), 1, 1); } }
 
@@ -487,7 +557,7 @@ function drawHero(h) {
 
 function drawOffscreenArrow(e, color) {
   if (!e) return;
-  const sx = e.x - G.cam.x, sy = e.y - G.cam.y;
+  const sx = (e.x - G.cam.x) * G.cam.z, sy = (e.y - G.cam.y) * G.cam.z;
   if (sx >= 0 && sx <= VW && sy >= 0 && sy <= VH) return;
   const cx = VW / 2, cy = VH / 2;
   const a = Math.atan2(sy - cy, sx - cx);
@@ -518,5 +588,5 @@ function drawMinimap() {
   const H = S.hero;
   if (!H.dead) { ctx.fillStyle = Math.floor(S.t * 4) % 2 ? '#ffffff' : '#ffb347'; ctx.fillRect(px(H.x) - 1, py(H.y) - 1, 3, 3); }
   ctx.strokeStyle = 'rgba(234,219,200,0.7)';
-  ctx.strokeRect(r.x + G.cam.x / T + 0.5, r.y + G.cam.y / T + 0.5, VW / T, VH / T);
+  ctx.strokeRect(r.x + G.cam.x / T + 0.5, r.y + G.cam.y / T + 0.5, vw() / T, vh() / T);
 }

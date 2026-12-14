@@ -8,7 +8,7 @@ import {
   startLevel, placePortal, loadPortal, portalAt, humanAt, mobAt, convertHuman, selectSwarmOf, selectInRect,
   selectAll, deselect, orderMove, orderAttack, orderHold, splitSelection, bossSkill, skipArrival, canPlacePortal,
 } from './game.js';
-import { canvas, SPR, mkCanvas, centerOn, clampCam, miniRect, renderLevel } from './render.js';
+import { canvas, SPR, mkCanvas, centerOn, clampCam, miniRect, renderLevel, setZoom, toWorld as camToWorld } from './render.js';
 import { initAudio, toggleMute } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -126,9 +126,18 @@ function toView(e) {
   const r = canvas.getBoundingClientRect();
   return { x: (e.clientX - r.left) / r.width * VW, y: (e.clientY - r.top) / r.height * VH };
 }
-const toWorld = (v) => ({ x: v.x + G.cam.x, y: v.y + G.cam.y });
+const toWorld = (v) => camToWorld(v.x, v.y);
+// pointeurs actifs (pour le pincement à deux doigts)
+const touches = new Map();
+let pinch = null;
+function stopFollow() { if (G.cam.follow) { G.cam.follow = false; refreshCamButtons(); } }
+export function refreshCamButtons() {
+  $('cmd-center').classList.toggle('on', !!G.cam.follow);
+  $('cmd-zoom').querySelector('small').textContent = 'ZOOM ×' + G.cam.z;
+}
+function zoomStep(dir, sx, sy) { setZoom(G.cam.z + dir, sx, sy); refreshCamButtons(); }
 function inMini(v) { const r = miniRect(); return v.x >= r.x && v.x < r.x + r.w && v.y >= r.y && v.y < r.y + r.h; }
-function miniJump(v) { const r = miniRect(); centerOn((v.x - r.x) * T, (v.y - r.y) * T); }
+function miniJump(v) { const r = miniRect(); G.cam.follow = false; centerOn((v.x - r.x) * T, (v.y - r.y) * T); }
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
@@ -137,12 +146,31 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!G.S || G.S.over || G.S.paused) return;
   canvas.setPointerCapture(e.pointerId);
   const v = toView(e);
+  touches.set(e.pointerId, v);
+  if (touches.size === 2) { // deux doigts : pincement / déplacement, on annule le geste en cours
+    const [a, b] = [...touches.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    ptr.down = false; G.ui.boxRect = null;
+    return;
+  }
+  if (touches.size > 2) return;
   Object.assign(ptr, { down: true, id: e.pointerId, sx: v.x, sy: v.y, lx: v.x, ly: v.y, button: e.button, type: e.pointerType, drag: null, mini: inMini(v) });
   if (ptr.mini) miniJump(v);
 });
 canvas.addEventListener('pointermove', (e) => {
   if (!G.S) return;
   const v = toView(e);
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, v);
+  if (pinch && touches.size >= 2) {
+    const [a, b] = [...touches.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    stopFollow();
+    G.cam.x -= (mx - pinch.mx) / G.cam.z; G.cam.y -= (my - pinch.my) / G.cam.z; clampCam();
+    pinch.mx = mx; pinch.my = my;
+    if (d > pinch.d * 1.4 && G.cam.z < 3) { zoomStep(1, mx, my); pinch.d = d; }
+    else if (d < pinch.d / 1.4 && G.cam.z > 1) { zoomStep(-1, mx, my); pinch.d = d; }
+    return;
+  }
   if (e.pointerType === 'mouse') {
     G.ui.hover = toWorld(v);
     G.ui.placeOk = G.ui.mode === 'portal' && !canPlacePortal(G.ui.hover.x, G.ui.hover.y);
@@ -156,7 +184,8 @@ canvas.addEventListener('pointermove', (e) => {
     else ptr.drag = 'pan';
   }
   if (ptr.drag === 'pan') {
-    G.cam.x -= v.x - ptr.lx; G.cam.y -= v.y - ptr.ly; clampCam();
+    stopFollow();
+    G.cam.x -= (v.x - ptr.lx) / G.cam.z; G.cam.y -= (v.y - ptr.ly) / G.cam.z; clampCam();
   } else if (ptr.drag === 'box') {
     const a = toWorld({ x: ptr.sx, y: ptr.sy }), b = toWorld(v);
     G.ui.boxRect = { x0: a.x, y0: a.y, x1: b.x, y1: b.y };
@@ -165,6 +194,8 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerleave', () => { G.ui.hover = null; });
 const endPointer = (e) => {
+  touches.delete(e.pointerId);
+  if (touches.size < 2) pinch = null;
   if (!ptr.down || e.pointerId !== ptr.id) return;
   ptr.down = false;
   if (!G.S || ptr.mini) return;
@@ -178,7 +209,13 @@ const endPointer = (e) => {
   refreshHUD();
 };
 canvas.addEventListener('pointerup', endPointer);
-canvas.addEventListener('pointercancel', (e) => { ptr.down = false; G.ui.boxRect = null; });
+canvas.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); pinch = null; ptr.down = false; G.ui.boxRect = null; });
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (!G.S) return;
+  const v = toView(e);
+  zoomStep(e.deltaY < 0 ? 1 : -1, v.x, v.y);
+}, { passive: false });
 
 function tap(w, e) {
   const S = G.S;
@@ -214,7 +251,9 @@ window.addEventListener('keydown', (e) => {
   if (k === 'g') orderHold();
   if (k === 'x') splitSelection();
   if (k === 't') selectAll();
-  if (k === 'c' || k === ' ') { e.preventDefault(); centerOnHero(); }
+  if (k === 'c' || k === ' ') { e.preventDefault(); toggleFollow(); }
+  if (k === '+' || k === '=') zoomStep(1);
+  if (k === '-') zoomStep(-1);
   if (k === 'r') bossSkill('charge');
   if (k === 'e') bossSkill('invocation');
   if (k === 'b' && G.S.boss) { G.S.selected = new Set([G.S.boss]); }
@@ -225,7 +264,8 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 export function panKeys(dt) {
   if (!G.S) return;
-  const sp = 220 * dt;
+  const sp = 220 * dt / G.cam.z;
+  if (['arrowleft', 'a', 'q', 'arrowright', 'd', 'arrowup', 'w', 'z', 'arrowdown', 's'].some((k) => keys.has(k))) stopFollow();
   if (keys.has('arrowleft') || keys.has('a') || keys.has('q')) G.cam.x -= sp;
   if (keys.has('arrowright') || keys.has('d')) G.cam.x += sp;
   if (keys.has('arrowup') || keys.has('w') || keys.has('z')) G.cam.y -= sp;
@@ -237,6 +277,12 @@ function centerOnHero() {
   const S = G.S, h = S.hero;
   centerOn(h.dead ? h.checkpoint.x : h.x, h.dead ? h.checkpoint.y : h.y);
 }
+// ◎ : caméra qui suit le slayer (un déplacement manuel la libère)
+function toggleFollow() {
+  G.cam.follow = !G.cam.follow;
+  if (G.cam.follow) centerOnHero();
+  refreshCamButtons();
+}
 
 // ---------- Boutons ----------
 const on = (id, fn) => $(id).addEventListener('click', () => { initAudio(); if (G.S) { fn(); refreshHUD(); } });
@@ -246,7 +292,8 @@ on('cmd-hold', orderHold);
 on('cmd-split', splitSelection);
 on('cmd-all', selectAll);
 on('cmd-box', () => { G.ui.box = !G.ui.box; });
-on('cmd-center', centerOnHero);
+on('cmd-center', toggleFollow);
+on('cmd-zoom', () => { setZoom(G.cam.z >= 3 ? 1 : G.cam.z + 1); refreshCamButtons(); });
 on('boss-select', () => { if (G.S.boss) { G.S.selected = new Set([G.S.boss]); centerOn(G.S.boss.x, G.S.boss.y); } });
 on('boss-charge', () => bossSkill('charge'));
 on('boss-invocation', () => bossSkill('invocation'));
@@ -290,7 +337,9 @@ export function launch(i) {
 
 export function onLevelLoaded() {
   renderLevel();
-  centerOn(G.S.hero.x + 100, G.S.hero.y);
+  G.cam.follow = false;
+  centerOn(G.S.hero.x + 40 * (3 - G.cam.z) + 20, G.S.hero.y);
+  refreshCamButtons();
 }
 
 export function showOver(playerWon) {

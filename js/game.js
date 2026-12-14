@@ -12,6 +12,7 @@ import {
   bfs, heroPathField, flowStep,
 } from './map.js';
 import { sfx } from './audio.js';
+import { spawnGore, updateGore } from './gore.js';
 
 // Liens vers l'interface et le rendu (branchés par main.js)
 export const hooks = {
@@ -33,7 +34,7 @@ export function startLevel(index) {
   G.L = L;
   const S = {
     t: 0, phase: 'arrival', arrivalT: ARRIVAL_TIME,
-    mobs: [], humans: [], portals: [], bullets: [], parts: [], fx: [], texts: [], pickups: [],
+    mobs: [], humans: [], portals: [], bullets: [], parts: [], fx: [], texts: [], pickups: [], drops: [], gibs: [],
     swarms: new Map(), selected: new Set(),
     stock: {}, unlocked: 1, unlockT: UNLOCK_EVERY, fissures: FISSURE_MAX, fissureT: 0,
     pentacle: { x: L.pentacle.x, y: L.pentacle.y, r: RITUAL.r, souls: 0, hp: RITUAL.hp, maxHp: RITUAL.hp, destroyed: false, summoned: false, flash: 0, anim: 0 },
@@ -304,20 +305,21 @@ function damageMob(m, d, kx = 0, ky = 0, fromHero = true) {
   m.hp -= d; m.flash = 0.08;
   const mass = TYPES[m.type].mass;
   m.kx += kx / mass; m.ky += ky / mass;
-  if (Math.random() < 0.5) part(m.x, m.y - 3, '#c8161e', 30, 0.35, true);
+  const a = kx || ky ? Math.atan2(ky, kx) : null;
+  const overkill = m.hp <= 0 ? Math.min(2, 1 + -m.hp / m.maxHp + d / 60) : 0;
+  if (m.hp > 0 && Math.random() < 0.6) spawnGore(m.x, m.y - 3, a, 'hit', 1);
   sfx('hit');
-  if (m.hp <= 0) killMob(m, fromHero);
+  if (m.hp <= 0) killMob(m, fromHero, a, overkill);
 }
 
-function killMob(m, fromHero) {
+function killMob(m, fromHero, angle = null, power = 1) {
   const S = G.S;
   m.dead = true;
   S.selected.delete(m);
   S.stats.slain++;
   if (fromHero) gainXp(TYPES[m.type].xp);
-  hooks.stampCorpse(m);
-  hooks.stampBlood(m.x, m.y, 8, true);
-  for (let i = 0; i < 8; i++) part(m.x, m.y - 3, i % 2 ? '#7d0f16' : '#c8161e', 50, 0.5, true);
+  if (m.type !== 'kamikaze' && power < 1.6) hooks.stampCorpse(m);
+  spawnGore(m.x, m.y - (m.type === 'boss' ? 8 : 3), angle, m.type, power || 1);
   sfx('kill');
   if (m.type === 'kamikaze') explode(m.x, m.y, TYPES.kamikaze.boom, false);
   if (m.type === 'boss') bossDied(m);
@@ -327,7 +329,7 @@ function bossDied(b) {
   const S = G.S;
   S.boss = null;
   shake(12); sfx('heroDie');
-  for (let i = 0; i < 100; i++) part(b.x, b.y, i % 3 ? '#ff4a3d' : '#98a4b8', 140, 1.2, true);
+  spawnGore(b.x, b.y - 8, null, 'boss', 1.5);
   hooks.toast(`${G.L.boss.name} EST TERRASSÉ. Le pentacle se brise.`, 'bad');
   shatterPentacle();
   hooks.onCardsChange();
@@ -357,19 +359,18 @@ function explode(x, y, boom, fromHero) {
   for (const m of S.mobs) {
     if (m.dead) continue;
     const d = dist(m, { x, y });
-    if (d < R + m.r) damageMob(m, fromHero ? boom.dmg : boom.dmg * 0.6, (m.x - x) / (d || 1) * 90, (m.y - y) / (d || 1) * 90, fromHero);
+    if (d < R + m.r) damageMob(m, fromHero ? boom.dmg : boom.dmg * 0.6, (m.x - x) / (d || 1) * 120, (m.y - y) / (d || 1) * 120, fromHero);
   }
-  for (const hu of S.humans) if (!hu.dead && dist(hu, { x, y }) < R + 3) killHuman(hu);
+  for (const hu of S.humans) if (!hu.dead && dist(hu, { x, y }) < R + 3) killHuman(hu, Math.atan2(hu.y - y, hu.x - x));
   if (fromHero) {
     for (const p of [...S.portals]) if (dist(p, { x, y }) < R + p.r) damagePortal(p, boom.dmg);
     damagePentacleAt(x, y, R, boom.dmg);
   }
 }
 
-function killHuman(hu) {
+function killHuman(hu, angle = null) {
   hu.dead = true;
-  hooks.stampBlood(hu.x, hu.y, 10, true);
-  for (let i = 0; i < 6; i++) part(hu.x, hu.y - 3, '#c8161e', 40, 0.5, true);
+  spawnGore(hu.x, hu.y - 3, angle, 'human', 1.3);
 }
 
 function damagePortal(p, d) {
@@ -452,8 +453,7 @@ function heroDie() {
   h.dead = true;
   S.kills++; S.lives--;
   sfx('heroDie'); shake(10);
-  for (let i = 0; i < 70; i++) part(h.x, h.y, i % 4 ? '#c8161e' : '#98a4b8', 110, 1.0, true);
-  hooks.stampBlood(h.x, h.y, 60, true);
+  spawnGore(h.x, h.y - 4, null, 'hero', 1.5);
   if (S.lives <= 0) { endLevel(true); return; }
   hooks.toast(`LE SLAYER EST TOMBÉ ! Plus que ${S.lives} vie${S.lives > 1 ? 's' : ''}.`, 'good');
   unlockNext('sa mort');
@@ -743,6 +743,7 @@ export function update(dt) {
   updateHero(dt);
   updateMobs(dt);
   updateBullets(dt);
+  updateGore(dt);
   if (S.boss) for (const k in S.boss.cds) S.boss.cds[k] -= dt;
 
   for (const q of S.parts) {

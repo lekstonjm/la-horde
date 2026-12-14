@@ -5,7 +5,7 @@ La ville est envahie par les démons. Un **slayer** surarmé est envoyé pour ne
 Vous, vous êtes l'invasion : ouvrez des portails, convertissez les humains,
 manœuvrez vos essaims et invoquez le boss du niveau pour l'arrêter.
 
-Jouer : **https://lekstonjm.github.io/zombies/**
+Jouer : **https://lekstonjm.github.io/la-horde/**
 
 ## Lancer en local
 

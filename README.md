@@ -36,7 +36,7 @@ Aucune dépendance, aucune étape de build. Chaque push sur `main` republie le j
   murs et on esquive les zones rouges. Ses seules armes : les **portails** (la horde épuise le slayer)
   et la **CHARGE** contre le **dôme** — le dôme repousse la horde mais pas le boss.
   Le slayer joue des **patterns** : tir en tournant autour du boss, zones rouges qui explosent,
-  ruée-bélier annoncée par une ligne, salve en spirale. L'arène est nerveuse : slayer, boss et horde
+  ruée-bélier annoncée par une ligne (si elle touche le boss, il est **étourdi** et projeté), salve en spirale. L'arène est nerveuse : slayer, boss et horde
   y vont bien plus vite que pendant l'exploration. **3 charges dans le dôme** et il meurt ;
   à chaque coup, il revient pour une nouvelle phase, plus enragé.
 - **Victoire** : 3 coups dans le dôme. **Défaite** : il franchit la sortie, ou il abat votre boss dans l'arène.

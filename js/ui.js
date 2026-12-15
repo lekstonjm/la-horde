@@ -92,7 +92,7 @@ export function refreshHUD() {
   $('btn-charge').classList.toggle('hidden', !arena);
   $('debug-panel').classList.toggle('hidden', !G.debug);
   if (arena) {
-    const cd = Math.max(0, S.boss.cds.charge || 0);
+    const cd = Math.max(0, S.boss.cds.charge || 0, S.boss.stun || 0);
     $('btn-charge').classList.toggle('cd', cd > 0);
     $('btn-charge').classList.toggle('ready', cd <= 0 && S.hero.state === 'dome');
     $('btn-charge').querySelector('small').textContent = cd > 0 ? `${cd.toFixed(1)}s` : 'R / ESPACE';

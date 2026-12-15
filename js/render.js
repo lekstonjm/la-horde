@@ -300,7 +300,7 @@ function drawBoss(e, key, t) {
   const fi = e.dash ? 0 : moving ? Math.floor(e.anim) % 4 : 0;
   // rebond : il s'enfonce à chaque appui, respire au repos
   const bob = e.dash ? 1 : moving ? (fi % 2 ? -1 : 0) : (Math.sin(t * 2.5) > 0.7 ? -1 : 0);
-  const lean = e.dash ? f * 2 : 0;
+  const lean = e.dash ? f * 2 : e.stun > 0 ? Math.round(Math.sin(t * 14)) : 0; // vacille quand il est étourdi
   const x = Math.round(e.x - s.w / 2 + lean), y = Math.round(e.y - s.h + 2 + bob);
   if (e.dash) { // traînée de la charge
     for (let k = 3; k >= 1; k--) {
@@ -312,6 +312,15 @@ function drawBoss(e, key, t) {
   drawTail(e, t, moving, bob);
   const img = e.flash > 0 ? s.flash[fi] : f < 0 ? s.left[fi] : s.right[fi];
   ctx.drawImage(img, x, y);
+  // étourdi : étoiles qui tournent au-dessus des cornes
+  if (e.stun > 0) {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 6 + i * 2.09;
+      const sx = Math.round(e.x + Math.cos(a) * 9), sy = Math.round(y - 2 + Math.sin(a) * 2.5);
+      ctx.fillStyle = '#ffb347'; ctx.fillRect(sx - 1, sy, 3, 1); ctx.fillRect(sx, sy - 1, 1, 3);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(sx, sy, 1, 1);
+    }
+  }
   // les yeux brûlent pendant la charge
   if (e.dash) { ctx.fillStyle = '#ffffff'; ctx.fillRect(x + (f > 0 ? 9 : 11), y + 5, 1, 1); ctx.fillRect(x + (f > 0 ? 12 : 8), y + 5, 1, 1); }
 }

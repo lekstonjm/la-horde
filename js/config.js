@@ -58,13 +58,14 @@ export const DOME = {
 // Combat final : le boss doit frapper 3 fois le slayer DANS son dôme.
 export const ARENA = {
   touches: 3,
-  bossHp: 3200,
+  bossHp: 2800,
   healOnTouch: 500,  // le sang du slayer nourrit le boss
-  bossArmor: 0.38,   // part des dégâts que le boss encaisse dans l'arène
+  bossArmor: 0.42,   // part des dégâts que le boss encaisse dans l'arène
   regen: 0,          // aucune récupération hors du dôme pendant le combat
   // l'arène est nerveuse : les deux protagonistes y vont bien plus vite
   bossSpeed: 58,
   heroSpeedMul: 1.7,
+  stun: 1.4,         // la ruée-bélier du slayer étourdit le boss (secondes)
   mobSpeedMul: 1.6,  // ... et la horde aussi // le slayer court 1,7 fois plus vite que dans l'exploration
   charge: { speed: 340, time: 0.42 },
   maxCarried: 40,    // démons de la horde qui suivent le boss dans l'arène

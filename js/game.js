@@ -247,7 +247,7 @@ export function splitSelection() {
 export function bossSkill(k) {
   const S = G.S, b = S.boss, h = S.hero;
   if (!b || b.dead) return;
-  if ((b.cds[k] || 0) > 0) { sfx('deny'); return; }
+  if ((b.cds[k] || 0) > 0 || b.stun > 0) { sfx('deny'); return; }
   if (k === 'charge') {
     // visée automatique sur le slayer s'il est à portée et en vue, sinon dans le sens du stick
     const st = G.ui.stick, sl = Math.hypot(st.x, st.y);
@@ -770,7 +770,14 @@ function updateHeroArena(dt) {
       if (m.dead || h.dash.hits.has(m) || dist(m, h) > m.r + h.r + 3) continue;
       h.dash.hits.add(m);
       damageMob(m, m.type === 'boss' ? ARENA.dash.dmg[ph] : 80, h.dash.vx * 0.5, h.dash.vy * 0.5);
-      if (m.type === 'boss') shake(6);
+      if (m.type === 'boss') {
+        // le boss encaisse le coup de bélier : étourdi, il ne peut ni bouger ni charger
+        shake(8); sfx('doorBreak');
+        m.stun = ARENA.stun; m.dash = null;
+        m.kx = h.dash.vx * 0.4; m.ky = h.dash.vy * 0.4; // projeté en arrière
+        S.texts.push({ x: m.x, y: m.y - 26, s: 'ETOURDI', life: 1, c: '#ffb347' });
+        S.fx.push({ kind: 'ring', x: m.x, y: m.y - 8, r: 3, max: 18, life: 0.3, t: 0.3, c: '#ffb347' });
+      }
     }
     if (h.dash.t <= 0) h.dash = null;
     return;
@@ -1151,7 +1158,11 @@ function updateMobs(dt) {
 
     // le boss : l'avatar du joueur, sans aucune autonomie
     if (m.type === 'boss') {
-      if (m.dash) {
+      if (m.stun > 0) {
+        m.stun -= dt; m.moving = false;
+        m.kx *= Math.exp(-6 * dt); m.ky *= Math.exp(-6 * dt);
+        move(m, m.kx * dt, m.ky * dt, solidMob);
+      } else if (m.dash) {
         m.dash.t -= dt;
         move(m, m.dash.vx * dt, m.dash.vy * dt, solidMob);
         part(m.x, m.y, '#ff4a3d', 20, 0.3);

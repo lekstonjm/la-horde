@@ -291,6 +291,8 @@ export function summonBoss() {
     pentacle: { x: A.pentacle.x, y: A.pentacle.y, r: RITUAL.r, souls: P.souls, hp: 1, maxHp: 1, destroyed: false, summoned: true, flash: 0, anim: 0 },
   });
   Object.assign(h, { x: A.start.x, y: A.start.y, hp: h.maxHp, state: 'fight', dash: null, breach: null, target: null, invuln: 2, pat: null, checkpoint: { ...A.start } });
+  // le réveil du boss fait déborder la horde : réserves pleines
+  for (let i = 0; i < S.unlocked; i++) S.stock[DEMONS[i]] = TYPES[DEMONS[i]].cap;
   const sw = newSwarm('attack');
   for (const m of carried) {
     for (let k = 0; k < 30; k++) {

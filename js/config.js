@@ -35,7 +35,7 @@ export const TYPES = {
 };
 
 export const BOSS_SKILLS = {
-  charge:     { name: 'CHARGE', cd: 4, key: 'r' },
+  charge:     { name: 'CHARGE', cd: 3, key: 'r' },
   invocation: { name: 'INVOCATION', cd: 18, key: 'e' },
 };
 
@@ -49,7 +49,7 @@ export const HERO = { hp: 200, speed: 30, regen: 1, hpPerLevel: 20 };
 export const DOME = {
   r: 16,             // rayon du dôme (repousse la horde)
   recover: 6,        // secondes pour remonter toute l'endurance
-  recoverArena: 9,   // ... dans l'arène : le temps pour le boss de venir charger
+  recoverArena: 7,   // ... dans l'arène : le temps pour le boss de venir charger
   retreat: 5,        // durée max de la fuite (exploration)
   retreatArena: 2.2, // durée max de la fuite (arène)
   blast: 80,         // onde de choc quand il ressort
@@ -60,9 +60,13 @@ export const ARENA = {
   touches: 3,
   bossHp: 3200,
   healOnTouch: 500,  // le sang du slayer nourrit le boss
-  bossArmor: 0.35,
+  bossArmor: 0.38,   // part des dégâts que le boss encaisse dans l'arène
   regen: 0,          // aucune récupération hors du dôme pendant le combat
-  bossSpeed: 34,     // le boss est plus vif dans l'arène    // part des dégâts que le boss encaisse dans l'arène
+  // l'arène est nerveuse : les deux protagonistes y vont bien plus vite
+  bossSpeed: 58,
+  heroSpeedMul: 1.7,
+  mobSpeedMul: 1.6,  // ... et la horde aussi // le slayer court 1,7 fois plus vite que dans l'exploration
+  charge: { speed: 340, time: 0.42 },
   maxCarried: 40,    // démons de la horde qui suivent le boss dans l'arène
   // patterns du slayer, par phase (1, 2, 3)
   patterns: [
@@ -70,10 +74,10 @@ export const ARENA = {
     ['strafe', 'dash', 'strafe', 'barrage'],
     ['strafe', 'nova', 'dash', 'strafe', 'barrage'],
   ],
-  strafeTime: [4.5, 3.8, 3.2],
-  barrage: { n: [3, 4, 6], r: 22, delay: [1.2, 1.0, 0.85], dmg: [110, 140, 170] },
-  dash: { warn: [0, 0.8, 0.6], speed: 230, dmg: [0, 180, 220] },
-  nova: { time: 2.4, every: 0.06, dmg: 7, speed: 150 },
+  strafeTime: [3.2, 2.6, 2.1],
+  barrage: { n: [3, 4, 6], r: 22, delay: [0.95, 0.8, 0.65], dmg: [110, 140, 170] },
+  dash: { warn: [0, 0.6, 0.45], speed: 360, dmg: [0, 180, 220] },
+  nova: { time: 2, every: 0.05, dmg: 7, speed: 200 },
 };
 export const xpNeed = (lvl) => 15 + lvl * 12;
 

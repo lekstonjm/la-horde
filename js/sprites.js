@@ -164,26 +164,32 @@ const hero = [
   '..kGkkGk',
   '..kk..kk',
 ];
-const surgeon = [
-  '......kkkkkk',
-  '.....kGGGGGGk',
-  '.....kGpGGpGk',
-  '.....kgGGGGgk',
-  '.....kkRwwRkk',
-  '...kkkkkkkkkkkk',
-  '..kGgkrrrrrrkgGk',
-  '.kGgkrrRRRRrrkgGk',
-  '.kGkkrRppppRrkkGk',
-  '.kGk.krRppRrk.kGk',
-  '.kwk.krrRRrrk.kwk',
-  '.kwk.krrrrrrk.kwk',
-  'kwwk.kggggggk.kwwk',
-  'kw.k.kgkkkkgk.k.wk',
-  'k..k.kgk..kgk.k..k',
-  '.....kgk..kgk',
-  '.....kgk..kgk',
-  '....kkkk..kkkk',
+// Le boss : un démon-taureau en blouse d'acier, cornes d'os recourbées.
+// 4 frames de marche (la queue est dessinée à part, animée par le moteur).
+const surgeonTop = [
+  '..kk..............kk',
+  '.kwk..............kwk',
+  '.kwsk............kswk',
+  '..kwsk..kkkkkk..kswk',
+  '...kwwwkGGGGGGkwwwk',
+  '....kkkkGpGGpGkkkk',
+  '.......kgGGGGgk',
+  '.......kkRwwRkk',
+  '.....kkkkkkkkkkkk',
+  '....kGgkrrrrrrkgGk',
+  '...kGgkrrRRRRrrkgGk',
+  '...kGkkrRppppRrkkGk',
+  '...kGk.krRppRrk.kGk',
+  '...kwk.krrRRrrk.kwk',
+  '...kwk.krrrrrrk.kwk',
+  '..kwwk.kggggggk.kwwk',
+  '..kw.k.kgkkkkgk.k.wk',
+  '..k..k.kgk..kgk.k..k',
 ];
+const surgeon = surgeonTop.concat(['.......kgk..kgk', '......kgk....kgk', '.....kkkk....kkkk']);
+const surgeonPass = surgeonTop.concat(['.......kgk..kgk', '.......kgk..kgk', '......kkkk..kkkk']);
+const surgeonLiftR = surgeonTop.concat(['.......kgk..kgk', '.......kgk.kkkk', '......kkkk']);
+const surgeonLiftL = surgeonTop.concat(['.......kgk..kgk', '......kkkk.kgk', '............kkkk']);
 
 export const SPRITES = {
   rampant: [rampant, step(rampant, ['.krkrrkrk', '.kk.kkk.k'])],
@@ -197,7 +203,7 @@ export const SPRITES = {
   visitor: [visitor, step(visitor, ['...kgk', '...kkk'])],
   surgeonHuman: [surgeonHuman, step(surgeonHuman, ['...kbk', '...kkk'])],
   hero: [hero, step(hero, ['...kGGk', '...kkkk'])],
-  surgeon: [surgeon, step(surgeon, ['......kgkkgk', '......kgkkgk', '.....kkkkkkkk'])],
+  surgeon: [surgeonPass, surgeonLiftR, surgeon, surgeonLiftL],
 };
 
 export function spriteSize(frames) {

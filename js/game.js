@@ -255,7 +255,8 @@ export function bossSkill(k) {
     if (!h.dead && dist(b, h) < 150 && lineOfSight(b.x, b.y, h.x, h.y, solidMob)) a = Math.atan2(h.y - b.y, h.x - b.x);
     else if (sl > 0.2) a = Math.atan2(st.y, st.x);
     else a = b.face > 0 ? 0 : Math.PI;
-    b.dash = { vx: Math.cos(a) * 220, vy: Math.sin(a) * 220, t: 0.55, hit: false };
+    const C = ARENA.charge;
+    b.dash = { vx: Math.cos(a) * C.speed, vy: Math.sin(a) * C.speed, t: C.time, hit: false };
     sfx('roar'); shake(3);
   } else if (k === 'invocation') {
     const sw = newSwarm('attack');
@@ -614,7 +615,8 @@ function updateHero(dt) {
     const ml = Math.hypot(mx, my);
     if (Math.hypot(r.x - h.x, r.y - h.y) < 5 || h.retreatT <= 0) { raiseDome(); h.moving = false; return; }
     if (ml > 0.1) {
-      move(h, mx / ml * h.speed * 1.6 * dt, my / ml * h.speed * 1.6 * dt, solidHero);
+      const rs = h.speed * 1.6 * (S.arena ? ARENA.heroSpeedMul : 1);
+      move(h, mx / ml * rs * dt, my / ml * rs * dt, solidHero);
       h.face = mx >= 0 ? 1 : -1; h.anim += dt * 12; h.moving = true;
     }
     if (Math.random() < 0.3) part(h.x, h.y - 2, '#98a4b8', 15, 0.3);
@@ -780,7 +782,7 @@ function updateHeroArena(dt) {
   const close = [];
   for (const m of S.mobs) if (!m.dead && m.type !== 'boss' && Math.abs(m.x - h.x) < 22 && Math.abs(m.y - h.y) < 22 && dist(m, h) < 18) close.push(m);
 
-  let mx = 0, my = 0, sp = h.speed * rage;
+  let mx = 0, my = 0, sp = h.speed * rage * ARENA.heroSpeedMul;
   const db = dist(h, b);
   if (P.kind === 'strafe') {
     // tourne autour du boss à bonne distance, en fuyant la foule
@@ -1164,7 +1166,8 @@ function updateMobs(dt) {
         let vx = 0, vy = 0;
         if (sl > 0.15) { const k = Math.min(1, sl) / sl; vx = st.x * k * m.speed; vy = st.y * k * m.speed; }
         if (Math.abs(vx) > 0.5) m.face = vx > 0 ? 1 : -1;
-        if (vx || vy) m.anim += dt * (2 + m.speed / 8);
+        m.moving = !!(vx || vy);
+        if (m.moving) { m.anim += dt * 9 * Math.min(1, sl); if (Math.random() < 0.25) part(m.x - m.face * 3, m.y, '#4f5a70', 12, 0.3); }
         m.kx *= Math.exp(-8 * dt); m.ky *= Math.exp(-8 * dt);
         move(m, (vx + m.kx) * dt, (vy + m.ky) * dt, solidMob);
       }
@@ -1210,7 +1213,7 @@ function updateMobs(dt) {
     let vx = 0, vy = 0;
     if (tx !== null) {
       const ax = tx - m.x, ay = ty - m.y, al = Math.hypot(ax, ay) || 1;
-      const sp = m.fuse >= 0 ? m.speed * 1.8 : m.speed * (chase ? 1 : 1.15);
+      const sp = (m.fuse >= 0 ? m.speed * 1.8 : m.speed * (chase ? 1 : 1.15)) * (S.arena ? ARENA.mobSpeedMul : 1);
       if (al > 0.5) { vx = ax / al * sp; vy = ay / al * sp; }
     }
     if (Math.abs(vx) > 0.5) m.face = vx > 0 ? 1 : -1;

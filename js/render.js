@@ -293,6 +293,50 @@ function drawSprite(key, x, y, face, anim, flash) {
   const img = flash ? s.flash[fi] : face < 0 ? s.left[fi] : s.right[fi];
   ctx.drawImage(img, Math.round(x - s.w / 2), Math.round(y - s.h + 2));
 }
+// Le boss : queue qui fouette, marche en 4 temps, souffle au repos, images fantômes en charge.
+function drawBoss(e, key, t) {
+  const s = SPR[key], f = e.face;
+  const moving = e.moving || !!e.dash;
+  const fi = e.dash ? 0 : moving ? Math.floor(e.anim) % 4 : 0;
+  // rebond : il s'enfonce à chaque appui, respire au repos
+  const bob = e.dash ? 1 : moving ? (fi % 2 ? -1 : 0) : (Math.sin(t * 2.5) > 0.7 ? -1 : 0);
+  const lean = e.dash ? f * 2 : 0;
+  const x = Math.round(e.x - s.w / 2 + lean), y = Math.round(e.y - s.h + 2 + bob);
+  if (e.dash) { // traînée de la charge
+    for (let k = 3; k >= 1; k--) {
+      ctx.globalAlpha = 0.12 * (4 - k);
+      ctx.drawImage(s.flash[fi], Math.round(x - e.dash.vx * 0.018 * k), Math.round(y - e.dash.vy * 0.018 * k));
+    }
+    ctx.globalAlpha = 1;
+  }
+  drawTail(e, t, moving, bob);
+  const img = e.flash > 0 ? s.flash[fi] : f < 0 ? s.left[fi] : s.right[fi];
+  ctx.drawImage(img, x, y);
+  // les yeux brûlent pendant la charge
+  if (e.dash) { ctx.fillStyle = '#ffffff'; ctx.fillRect(x + (f > 0 ? 9 : 11), y + 5, 1, 1); ctx.fillRect(x + (f > 0 ? 12 : 8), y + 5, 1, 1); }
+}
+function drawTail(e, t, moving, bob) {
+  const f = e.face;
+  // la queue part du bas du dos, s'en va vers l'arrière puis remonte en crochet, et fouette l'air
+  let px = e.x - f * 5, py = e.y - 6 + bob;
+  const amp = e.dash ? 0.15 : moving ? 0.8 : 0.4, speed = moving ? 11 : 3.5;
+  let a = f > 0 ? Math.PI - 0.7 : 0.7;
+  const pts = [];
+  for (let i = 0; i < 10; i++) {
+    a += f * 0.1 + Math.sin(t * speed - i * 0.6) * amp * 0.3;
+    px += Math.cos(a) * 1.4; py += Math.sin(a) * 1.4;
+    pts.push([Math.round(px), Math.round(py), i]);
+  }
+  ctx.fillStyle = '#050203';
+  for (const [x, y, i] of pts) { const w = i < 3 ? 3 : 2; ctx.fillRect(x - 1, y - 1, w + 1, w + 1); }
+  for (const [x, y, i] of pts) { const w = i < 3 ? 3 : 2; ctx.fillStyle = i < 5 ? '#7d0f16' : '#c8161e'; ctx.fillRect(x - 1, y - 1, w, w - 1); }
+  // pointe en fer de lance
+  const tx = Math.round(px + Math.cos(a) * 3), ty = Math.round(py + Math.sin(a) * 3);
+  ctx.fillStyle = '#050203'; ctx.fillRect(tx - 2, ty - 2, 5, 5);
+  ctx.fillStyle = '#ff4a3d'; ctx.fillRect(tx - 1, ty - 1, 3, 3);
+  ctx.fillStyle = '#eadbc8'; ctx.fillRect(tx, ty - 1, 1, 1);
+}
+
 function bar(x, y, w, k, c) {
   x = Math.round(x); y = Math.round(y);
   ctx.fillStyle = '#000'; ctx.fillRect(x - 1, y - 1, w + 2, 3);
@@ -456,6 +500,7 @@ export function render() {
     if (e.type === 'boss') {
       ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.5; ctx.drawImage(GLOW_SMALL, e.x - 16, e.y - 22); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
+    if (e.type === 'boss') { drawBoss(e, key, t); continue; }
     drawSprite(key, e.x + lx, e.y, e.face, e.anim, e.flash > 0 || (e.fuse >= 0 && Math.floor(t * 20) % 2));
     if (e.type === 'possede') { ctx.fillStyle = Math.floor(t * 3) % 2 ? '#ff4a3d' : '#eadbc8'; ctx.fillRect(Math.round(e.x), Math.round(e.y - SPR.possede.h - 1), 1, 1); }
     if ((e.type === 'mastodonte' || e.type === 'boss') && e.hp < e.maxHp) bar(e.x - 8, e.y - SPR[key].h - 1, 16, e.hp / e.maxHp, '#c8161e');

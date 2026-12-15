@@ -208,7 +208,6 @@ function hospitalArena() {
   for (const [x, y] of [[9, 6], [36, 6], [9, 21], [36, 21]]) B.wall(x, y, x + 2, y + 2);
   B.wall(20, 4, 27, 4); B.wall(20, 25, 27, 25);
   B.wall(5, 13, 5, 16); B.wall(42, 13, 42, 16);
-  B.furn(15, 12, 16, 13, DECO.OPTABLE); B.furn(31, 16, 32, 17, DECO.OPTABLE);
   B.decor(17, 9, 30, 20, DECO.GRATE);
   B.decor(1, 1, 46, 2, DECO.HAZARD);
   B.label(2, 27, 'BLOC INFERNAL');
